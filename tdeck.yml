@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=./node_modules/tdeck/schema/config.json
+title: latentmail
+failOnWarnings: true
+
+suites:
+  frontend:
+    preset: vitest
+    coverage:
+      gates:
+        lines: 90
+        functions: 90
+        statements: 90
+    warnings:
+      - label: React act(...) not wrapped
+        pattern: 'not wrapped in act\('
+
+  backend:
+    preset: nextest
+    cwd: src-tauri
+    presetOptions:
+      cargo: [rustup, run, stable, cargo]
+      testArgs: [--features, test-utils, --no-default-features]
+    coverage:
+      gates:
+        lines: 90
+        functions: 90
+        regions: 80
+
+  e2e:
+    preset: playwright
+    exclusive: true

@@ -143,7 +143,7 @@ The development build uses a separate bundle identifier and separate app data. U
 | `pnpm test`               | Run Vitest once                                                 |
 | `pnpm test:coverage`      | Run Vitest with coverage thresholds                             |
 | `pnpm test:rust`          | Run Rust integration tests with cargo-nextest                   |
-| `pnpm test:rust:coverage` | Run Rust tests with cargo-llvm-cov                              |
+| `pnpm test:rust:coverage` | Run Rust tests with cargo-llvm-cov through tdeck                |
 | `pnpm test:e2e`           | Run Playwright end-to-end and visual tests                      |
 | `pnpm test:all`           | Run frontend coverage, Rust coverage, and Playwright tests      |
 | `pnpm lint`               | Run ESLint                                                      |

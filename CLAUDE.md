@@ -103,13 +103,13 @@ Keep every test in a dedicated file under the appropriate test root (`src/tests/
 pnpm dev                # run the Tauri app in dev
 pnpm build              # build frontend + app
 pnpm test               # Vitest (run once)
-pnpm test:coverage      # Vitest with v8 coverage (90% gate)
+pnpm test:coverage      # tdeck frontend suite: Vitest with v8 coverage (90% gate)
 pnpm test:rust          # cargo-nextest integration tests
-pnpm test:rust:coverage # cargo-llvm-cov (90/90/80 gates)
+pnpm test:rust:coverage # tdeck backend suite: cargo-llvm-cov (90/90/80 gates)
 pnpm test:e2e           # Playwright visual-regression
-pnpm test:all           # Vitest + Rust + Playwright, all three layers
+pnpm test:all           # tdeck: Vitest + Rust + Playwright, all three layers (suites in tdeck.yml)
 pnpm lint / format / typecheck
 cargo clippy --all-targets --all-features -- -D warnings   # from src-tauri/
 ```
 
-Helper scripts (`scripts/`): `create-secrets.mjs` (git-ignored OAuth client secrets), `run-rust-coverage.mjs` (drives `cargo-llvm-cov`), `ensure-playwright-port.mjs` (Playwright dev-server port check).
+Helper scripts (`scripts/`): `create-secrets.mjs` (git-ignored OAuth client secrets), `ensure-playwright-port.mjs` (Playwright dev-server port check).
