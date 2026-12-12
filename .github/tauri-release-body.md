@@ -1,3 +1,7 @@
+### Features
+
+- Right-click in the compose body, recipient and subject fields opens the native context menu, including spelling suggestions.
+
 ### Improvements
 
 - Link insertion now uses a dedicated bar with Cancel and Apply buttons. Apply stays disabled until the address is valid, and Escape closes the bar.
