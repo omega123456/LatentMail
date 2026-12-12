@@ -29,11 +29,8 @@ pub fn prevent_default_plugin() -> TauriPlugin<Wry> {
 
 pub fn register_plugins(builder: Builder<Wry>) -> Builder<Wry> {
     let builder = builder
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             crate::os::window::show_and_focus(app);
-            if let Some(value) = crate::os::instance::mailto_argument(&args) {
-                crate::os::emit_mailto(app, value);
-            }
         }))
         .plugin(tauri_plugin_deep_link::init());
     #[cfg(windows)]

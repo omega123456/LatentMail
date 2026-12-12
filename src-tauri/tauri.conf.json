@@ -52,11 +52,22 @@
       "resources/THIRD-PARTY-LICENSES.md",
       "resources/LGPL-3.0.txt",
       "resources/GPL-3.0.txt"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/mailto-registration.nsh"
+      },
+      "wix": {
+        "fragmentPaths": ["windows/mailto-registration.wxs"],
+        "componentRefs": ["MailtoRegistration"]
+      }
+    }
   },
   "plugins": {
     "deep-link": {
-      "schemes": ["mailto"]
+      "desktop": {
+        "schemes": ["mailto"]
+      }
     },
     "updater": {
       "endpoints": [

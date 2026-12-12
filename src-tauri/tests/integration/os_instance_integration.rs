@@ -1,7 +1,4 @@
-use latentmail_lib::os::{
-    deeplink,
-    instance::{has_arguments, mailto_argument},
-};
+use latentmail_lib::os::{deeplink, instance::has_arguments};
 
 #[test]
 fn identifies_a_second_launch_with_arguments() {
@@ -13,16 +10,11 @@ fn identifies_a_second_launch_with_arguments() {
 }
 
 #[test]
-fn extracts_and_parses_a_mailto_argument() {
-    let args = [
-        "LatentMail".to_owned(),
-        "--flag".to_owned(),
-        "mailto:to@example.com?cc=cc%40example.com&bcc=bcc%40example.com&subject=Hello&body=Line%201"
-            .to_owned(),
-    ];
-    let value = mailto_argument(&args).unwrap();
+fn parses_a_mailto_link() {
+    let link =
+        "mailto:to@example.com?cc=cc%40example.com&bcc=bcc%40example.com&subject=Hello&body=Line%201";
     assert_eq!(
-        deeplink::parse(value).unwrap(),
+        deeplink::parse(link).unwrap(),
         deeplink::Mailto {
             to: vec!["to@example.com".to_owned()],
             cc: vec!["cc@example.com".to_owned()],
@@ -36,5 +28,5 @@ fn extracts_and_parses_a_mailto_argument() {
 #[test]
 fn rejects_non_mailto_urls() {
     assert!(deeplink::parse("https://example.com").is_none());
-    assert!(mailto_argument(&["LatentMail".to_owned(), "--flag".to_owned()]).is_none());
+    assert!(deeplink::parse("--flag").is_none());
 }
