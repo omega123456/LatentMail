@@ -8,6 +8,7 @@ pub mod lifecycle;
 pub mod notifications;
 pub mod power;
 pub mod tray;
+pub mod webview_menu;
 pub mod window;
 
 use std::sync::{

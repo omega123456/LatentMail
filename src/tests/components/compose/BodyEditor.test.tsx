@@ -2,9 +2,10 @@ import type { Editor } from '@tiptap/react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, useState, type RefObject } from 'react';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BodyEditor, type BodyEditorHandle } from '@/components/compose/BodyEditor';
 import { EditorToolbar } from '@/components/compose/EditorToolbar';
+import { installWindowContextMenuBlocker, rightClick } from '@/tests/native-context-menu';
 
 function ComposerHarness({
   bodyRef,
@@ -117,4 +118,34 @@ it('exposes an imperative focus method for focus-on-open behaviour', () => {
   const ref = createRef<BodyEditorHandle>();
   render(<BodyEditor ref={ref} value="<p>Hi</p>" onChange={() => {}} />);
   expect(() => ref.current?.focus()).not.toThrow();
+});
+
+describe('right-click inside the composer', () => {
+  const windowBlocker = installWindowContextMenuBlocker();
+
+  it('reaches the native spell-checking menu, past the window-level blocker', async () => {
+    render(<BodyEditor value="<p>Hi</p>" onChange={() => {}} />);
+    const paragraph = await screen.findByText('Hi');
+
+    const event = rightClick(paragraph);
+
+    expect(windowBlocker).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    expect(paragraph.closest('[contenteditable]')).toHaveAttribute('spellcheck', 'true');
+  });
+
+  it('stays blocked outside the editor', async () => {
+    render(
+      <>
+        <BodyEditor value="<p>Hi</p>" onChange={() => {}} />
+        <button type="button">Outside</button>
+      </>,
+    );
+    await screen.findByText('Hi');
+
+    const event = rightClick(screen.getByRole('button', { name: 'Outside' }));
+
+    expect(windowBlocker).toHaveBeenCalledOnce();
+    expect(event.defaultPrevented).toBe(true);
+  });
 });

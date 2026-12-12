@@ -1,10 +1,11 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComposeOverlay } from '@/components/compose/ComposeOverlay';
 import { type ComposeMode, useComposeStore } from '@/stores/compose';
 import { ipc } from '@/tests/ipc-mock';
+import { installWindowContextMenuBlocker, rightClick } from '@/tests/native-context-menu';
 
 const SEND_ATTEMPTS = 2;
 
@@ -274,4 +275,42 @@ it('reports a send failure inline and dispatches again from its retry', async ()
 
   expect(useComposeStore.getState().session).not.toBeNull();
   error.mockRestore();
+});
+
+describe('right-click in the compose window', () => {
+  const windowBlocker = installWindowContextMenuBlocker();
+
+  it('reaches the native spell-checking menu in the Subject field', () => {
+    renderOverlay();
+    openSession();
+    const subject = screen.getByLabelText('Subject');
+
+    const event = rightClick(subject);
+
+    expect(windowBlocker).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    expect(subject).toHaveAttribute('spellcheck', 'true');
+  });
+
+  it('reaches the native menu in the To field, without spell-checking addresses', () => {
+    renderOverlay();
+    openSession();
+    const to = screen.getByRole('combobox', { name: 'To' });
+
+    const event = rightClick(to);
+
+    expect(windowBlocker).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    expect(to).toHaveAttribute('spellcheck', 'false');
+  });
+
+  it('stays blocked on the compose window chrome', () => {
+    renderOverlay();
+    openSession();
+
+    const event = rightClick(screen.getByRole('button', { name: 'Close' }));
+
+    expect(windowBlocker).toHaveBeenCalledOnce();
+    expect(event.defaultPrevented).toBe(true);
+  });
 });

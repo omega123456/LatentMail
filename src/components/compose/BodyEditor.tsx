@@ -4,6 +4,7 @@ import Underline from '@tiptap/extension-underline';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { forwardRef, useImperativeHandle, useState } from 'react';
+import { allowNativeContextMenu } from '@/components/shared/native-context-menu';
 
 export type BodyEditorHandle = {
   insertInlineImage: (previewUrl: string) => void;
@@ -45,7 +46,10 @@ export const BodyEditor = forwardRef<BodyEditorHandle, Props>(
     const editor = useEditor({
       extensions: BODY_EDITOR_EXTENSIONS,
       content: value,
-      editorProps: { attributes: { class: 'flex-1 py-3.5 outline-none' } },
+      editorProps: {
+        attributes: { class: 'flex-1 py-3.5 outline-none', spellcheck: 'true' },
+        handleDOMEvents: { contextmenu: (_view, event) => allowNativeContextMenu(event) },
+      },
       onCreate: ({ editor }) => {
         onSelectionChange?.(editor);
         setIsEmpty(editor.isEmpty);

@@ -72,6 +72,7 @@ mod os_notifications_integration;
 mod os_power_integration;
 mod os_quit_confirmation_integration;
 mod os_tray_integration;
+mod os_webview_menu_integration;
 mod os_window_integration;
 mod queue_control_integration;
 mod queue_lanes_integration;

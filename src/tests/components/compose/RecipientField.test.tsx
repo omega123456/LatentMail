@@ -1,10 +1,11 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RecipientField } from '@/components/compose/RecipientField';
 import { useComposeStore } from '@/stores/compose';
 import { ipc } from '@/tests/ipc-mock';
+import { installWindowContextMenuBlocker, rightClick } from '@/tests/native-context-menu';
 
 function renderField(fieldRole: 'to' | 'cc' | 'bcc' = 'to') {
   const client = new QueryClient();
@@ -223,4 +224,17 @@ it('registers the Escape listener once while suggestions stay open across render
   );
   expect(escapeListenerRegistrations).toHaveLength(1);
   addListener.mockRestore();
+});
+
+describe('right-click in the recipient input', () => {
+  const windowBlocker = installWindowContextMenuBlocker();
+
+  it('reaches the native menu, past the window-level blocker', () => {
+    renderField();
+
+    const event = rightClick(screen.getByRole('combobox'));
+
+    expect(windowBlocker).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
 });

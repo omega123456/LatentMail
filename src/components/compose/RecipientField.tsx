@@ -3,6 +3,7 @@ import { Popover } from 'radix-ui';
 import { X } from 'lucide-react';
 import { ContactSuggestions } from './ContactSuggestions';
 import { TextInput } from '@/components/shared/TextInput';
+import { allowNativeContextMenu } from '@/components/shared/native-context-menu';
 import { type RecipientRole, useComposeStore } from '@/stores/compose';
 import type { ContactSuggestion } from '@/lib/types/ipc';
 import { ICON_SIZE } from '@/components/shared/icon-size';
@@ -135,6 +136,7 @@ function RecipientComboboxInput({
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
       onBlur={onBlur}
+      onContextMenu={allowNativeContextMenu}
       variant="bare"
       className="min-w-24 flex-1 text-body-md text-on-surface placeholder:text-outline dark:text-dark-on-surface dark:placeholder:text-dark-outline"
     />

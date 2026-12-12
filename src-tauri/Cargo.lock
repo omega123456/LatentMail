@@ -3005,6 +3005,7 @@ dependencies = [
  "url",
  "user-notify",
  "usvg",
+ "webview2-com",
  "windows",
  "wiremock",
 ]

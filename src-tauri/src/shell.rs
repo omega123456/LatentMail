@@ -47,4 +47,5 @@ pub fn register_plugins(builder: Builder<Wry>) -> Builder<Wry> {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(prevent_default_plugin())
+        .plugin(crate::os::webview_menu::plugin())
 }

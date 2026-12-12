@@ -37,9 +37,7 @@ async function renderLinkHarness(value: string) {
   const onChange = vi.fn();
   const onClose = vi.fn();
   const editorRef = createRef<Editor | null>();
-  render(
-    <LinkHarness value={value} onChange={onChange} onClose={onClose} editorRef={editorRef} />,
-  );
+  render(<LinkHarness value={value} onChange={onChange} onClose={onClose} editorRef={editorRef} />);
   const urlInput = await screen.findByLabelText('Link URL');
   return { onChange: onChange, onClose: onClose, editorRef: editorRef, urlInput: urlInput };
 }
@@ -62,9 +60,7 @@ it('focuses the URL field on open and keeps Apply disabled until the URL is usab
 
 it('links the selected text and renders it as a visibly styled link', async () => {
   const user = userEvent.setup();
-  const { onChange, onClose, editorRef, urlInput } = await renderLinkHarness(
-    '<p>Hello world</p>',
-  );
+  const { onChange, onClose, editorRef, urlInput } = await renderLinkHarness('<p>Hello world</p>');
   act(() => editorRef.current?.commands.setTextSelection(HELLO_SELECTION));
 
   await user.type(urlInput, 'example.com');

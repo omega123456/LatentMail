@@ -11,6 +11,7 @@ import { QuoteDisclosure } from './QuoteDisclosure';
 import { DiscardConfirm } from './DiscardConfirm';
 import { RecipientField } from './RecipientField';
 import { TextInput } from '@/components/shared/TextInput';
+import { allowNativeContextMenu } from '@/components/shared/native-context-menu';
 import { useAttachmentPipeline } from './useAttachmentPipeline';
 import {
   selectHasCommittedRecipient,
@@ -198,6 +199,8 @@ function ComposeScrollBody({
           onChange={(event) => setSubject(event.target.value)}
           placeholder="Message subject"
           aria-label="Subject"
+          spellCheck
+          onContextMenu={allowNativeContextMenu}
           variant="bare"
           className="min-w-0 flex-1 text-body-md text-on-surface placeholder:text-outline dark:text-dark-on-surface dark:placeholder:text-dark-outline"
         />
