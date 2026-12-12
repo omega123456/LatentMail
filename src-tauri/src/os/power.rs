@@ -9,8 +9,6 @@ pub struct Registration {
     handle: windows::Win32::System::Power::HPOWERNOTIFY,
     #[cfg(all(windows, not(feature = "test-utils")))]
     parameters: Box<windows::Win32::System::Power::DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS>,
-    #[cfg(all(windows, not(feature = "test-utils")))]
-    context: *const PowerListener,
     #[cfg(all(target_os = "macos", not(feature = "test-utils")))]
     observers: Vec<
         objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
@@ -65,11 +63,7 @@ fn windows_registration(listener: PowerListener) -> Registration {
         )
     }
     .expect("power notification registration failed");
-    Registration {
-        handle,
-        parameters,
-        context,
-    }
+    Registration { handle, parameters }
 }
 
 #[cfg(all(windows, not(feature = "test-utils")))]
@@ -92,7 +86,9 @@ impl Drop for Registration {
     fn drop(&mut self) {
         unsafe {
             let _ = windows::Win32::System::Power::UnregisterSuspendResumeNotification(self.handle);
-            drop(Arc::from_raw(self.context));
+            drop(Arc::from_raw(
+                self.parameters.Context.cast::<PowerListener>(),
+            ));
         }
     }
 }
