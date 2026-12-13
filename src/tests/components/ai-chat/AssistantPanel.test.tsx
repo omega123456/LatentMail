@@ -15,6 +15,7 @@ import { captureConsole } from '@/tests/console';
 const AVAILABLE_MODEL_COUNT = 4;
 const CLOSE_REQUESTS = 2;
 const QUESTION_AND_ANSWER = 2;
+const INITIAL_CHECK_AND_RETRY = 2;
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
 
 const config = (overrides: Partial<AiConfig> = {}): AiConfig => ({
@@ -134,7 +135,7 @@ it('hides New chat and the composer while the account is unavailable', async () 
   const { onOpenAiSettings } = renderPanel();
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Open AI settings' }));
-  expect(onOpenAiSettings).toHaveBeenCalledWith('disabled');
+  expect(onOpenAiSettings).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
   expect(screen.queryByLabelText('Ask a question')).toBeNull();
 });
@@ -148,6 +149,28 @@ it('reports an unreachable provider from the polled connection query', async () 
   });
   renderPanel();
   expect(await screen.findByText('Cannot reach the provider')).toBeInTheDocument();
+  expect(consoleError).toHaveBeenCalledWith(
+    'ipc test_ai_connection failed: Could not connect to provider',
+  );
+});
+
+it('retries an unreachable provider from the notice without opening settings', async () => {
+  const consoleError = captureConsole('error');
+  const user = userEvent.setup();
+  ipc.override('read_ai_configs', [config()]);
+  ipc.override('read_ai_index_status', [status()]);
+  const probe = vi.fn(() => {
+    throw new Error('Could not connect to provider');
+  });
+  ipc.override('test_ai_connection', probe);
+  const { onOpenAiSettings } = renderPanel();
+  await user.click(await screen.findByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(probe).toHaveBeenCalledTimes(INITIAL_CHECK_AND_RETRY));
+  ipc.override('test_ai_connection', AVAILABLE_MODEL_COUNT);
+  await user.click(await screen.findByRole('button', { name: 'Retry' }));
+  expect(await screen.findByLabelText('Ask a question')).toBeInTheDocument();
+  expect(screen.queryByText('Cannot reach the provider')).toBeNull();
+  expect(onOpenAiSettings).not.toHaveBeenCalled();
   expect(consoleError).toHaveBeenCalledWith(
     'ipc test_ai_connection failed: Could not connect to provider',
   );

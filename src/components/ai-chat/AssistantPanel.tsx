@@ -12,7 +12,7 @@ import { useSelectionStore } from '@/stores/selection';
 import { AssistantComposer } from './AssistantComposer';
 import { AssistantEmptyState } from './AssistantEmptyState';
 import { AssistantNotice } from './AssistantNotice';
-import type { AssistantUnavailableCause } from './AssistantNotice';
+import type { AssistantUnavailableCause, ConnectionRetry } from './AssistantNotice';
 import { AssistantTranscript } from './AssistantTranscript';
 import { ICON_SIZE } from '@/components/shared/icon-size';
 
@@ -133,23 +133,28 @@ function useEscapeStopOrClose(
   }, [containerRef, onClose]);
 }
 
-function AssistantNoticeBanner({
-  cause,
-  config,
-  onAction,
-}: {
+type NoticeState = {
   cause: AssistantUnavailableCause | null;
   config: AiConfig | undefined;
-  onAction: (cause: AssistantUnavailableCause) => void;
+  connection: ConnectionRetry;
+};
+
+function AssistantNoticeBanner({
+  notice,
+  onOpenSettings,
+}: {
+  notice: NoticeState;
+  onOpenSettings: () => void;
 }) {
-  if (cause === null) return null;
+  if (notice.cause === null) return null;
   return (
     <div className="p-3.5">
       <AssistantNotice
-        cause={cause}
-        accountEmail={config?.email ?? ''}
-        endpoint={config?.baseUrl ?? null}
-        onAction={onAction}
+        cause={notice.cause}
+        accountEmail={notice.config?.email ?? ''}
+        endpoint={notice.config?.baseUrl ?? null}
+        connection={notice.connection}
+        onOpenSettings={onOpenSettings}
       />
     </div>
   );
@@ -166,7 +171,12 @@ function useAssistantPanelContext(accountId: string) {
   const cause = unavailableCause(config, !connection.isError);
   const openThreadHasAttachments =
     conversation.data?.messages.some((message) => message.hasAttachments) ?? false;
-  return { config, status, cause, activeThreadId, openThreadHasAttachments };
+  const notice: NoticeState = {
+    cause: cause,
+    config: config,
+    connection: { retrying: connection.isFetching, retry: () => void connection.refetch() },
+  };
+  return { config, status, cause, activeThreadId, openThreadHasAttachments, notice };
 }
 
 export function AssistantPanel({
@@ -176,9 +186,9 @@ export function AssistantPanel({
 }: {
   accountId: string;
   onClose: () => void;
-  onOpenAiSettings: (cause?: AssistantUnavailableCause) => void;
+  onOpenAiSettings: () => void;
 }) {
-  const { config, status, cause, activeThreadId, openThreadHasAttachments } =
+  const { config, status, cause, activeThreadId, openThreadHasAttachments, notice } =
     useAssistantPanelContext(accountId);
   const messages = useAssistantStore((assistant) => assistant.messages);
   const selectAccount = useAssistantStore((assistant) => assistant.selectAccount);
@@ -208,7 +218,7 @@ export function AssistantPanel({
       className="@container flex min-h-0 min-w-0 flex-col bg-surface-container-lowest dark:bg-dark-surface-container-lowest"
     >
       <AssistantHeader available={available} onNewChat={newChat} onClose={onClose} />
-      <AssistantNoticeBanner cause={cause} config={config} onAction={onOpenAiSettings} />
+      <AssistantNoticeBanner notice={notice} onOpenSettings={onOpenAiSettings} />
       <AssistantBody
         messages={messages}
         available={available}
@@ -218,7 +228,7 @@ export function AssistantPanel({
         onSelectPrompt={ask}
         onSourceActivate={openSource}
         onRetry={retry}
-        onOpenAiSettings={() => onOpenAiSettings()}
+        onOpenAiSettings={onOpenAiSettings}
       />
       {available && config && (
         <AssistantComposer inputRef={prompt} defaultThinking={config.thinkingEnabled} />

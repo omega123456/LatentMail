@@ -1,15 +1,20 @@
+import type { ReactNode } from 'react';
+
 export type AssistantUnavailableCause = 'disabled' | 'noApiRoot' | 'noChatModel' | 'unreachable';
+
+export type ConnectionRetry = {
+  retrying: boolean;
+  retry: () => void;
+};
 
 type NoticeContext = {
   accountEmail: string;
   endpoint: string | null;
 };
 
-const actionLabel: Record<AssistantUnavailableCause, string> = {
-  disabled: 'Open AI settings',
-  noApiRoot: 'Open AI settings',
-  noChatModel: 'Open AI settings',
-  unreachable: 'Test the connection',
+type NoticeActions = {
+  connection: ConnectionRetry;
+  onOpenSettings: () => void;
 };
 
 const title: Record<AssistantUnavailableCause, string> = {
@@ -18,6 +23,9 @@ const title: Record<AssistantUnavailableCause, string> = {
   noChatModel: 'No chat model selected',
   unreachable: 'Cannot reach the provider',
 };
+
+const noticeActionClass =
+  'cursor-pointer justify-self-start text-label-md font-semibold tracking-normal text-primary focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60 dark:text-dark-primary';
 
 function endpointHost(endpoint: string | null) {
   if (endpoint === null) return 'the provider';
@@ -38,17 +46,48 @@ const DESCRIPTION_BY_CAUSE: Record<AssistantUnavailableCause, (context: NoticeCo
       `The last check to ${endpointHost(endpoint)} failed. Answers are unavailable until it responds.`,
   };
 
+function OpenSettingsAction({ onOpenSettings }: NoticeActions) {
+  return (
+    <button type="button" onClick={onOpenSettings} className={noticeActionClass}>
+      Open AI settings
+    </button>
+  );
+}
+
+function RetryConnectionAction({ connection }: NoticeActions) {
+  return (
+    <button
+      type="button"
+      onClick={connection.retry}
+      disabled={connection.retrying}
+      className={noticeActionClass}
+    >
+      {connection.retrying ? 'Retrying…' : 'Retry'}
+    </button>
+  );
+}
+
+const ACTION_BY_CAUSE: Record<AssistantUnavailableCause, (actions: NoticeActions) => ReactNode> = {
+  disabled: OpenSettingsAction,
+  noApiRoot: OpenSettingsAction,
+  noChatModel: OpenSettingsAction,
+  unreachable: RetryConnectionAction,
+};
+
 export function AssistantNotice({
   cause,
   accountEmail,
   endpoint,
-  onAction,
+  connection,
+  onOpenSettings,
 }: {
   cause: AssistantUnavailableCause;
   accountEmail: string;
   endpoint: string | null;
-  onAction: (cause: AssistantUnavailableCause) => void;
+  connection: ConnectionRetry;
+  onOpenSettings: () => void;
 }) {
+  const Action = ACTION_BY_CAUSE[cause];
   return (
     <div className="relative grid gap-1 overflow-hidden rounded-control border border-outline-variant bg-surface-container-low px-3 py-2.5 dark:border-dark-outline-variant dark:bg-dark-surface-container-low">
       <span
@@ -63,13 +102,7 @@ export function AssistantNotice({
       <span className="text-label-md font-normal tracking-normal text-on-surface-variant dark:text-dark-on-surface-variant">
         {DESCRIPTION_BY_CAUSE[cause]({ accountEmail, endpoint })}
       </span>
-      <button
-        type="button"
-        onClick={() => onAction(cause)}
-        className="cursor-pointer justify-self-start text-label-md font-semibold tracking-normal text-primary focus-visible:outline-2 focus-visible:outline-primary dark:text-dark-primary"
-      >
-        {actionLabel[cause]}
-      </button>
+      <Action connection={connection} onOpenSettings={onOpenSettings} />
     </div>
   );
 }
