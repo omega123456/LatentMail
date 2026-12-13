@@ -309,7 +309,8 @@ fn missing_account_ai_calls() -> Vec<(&'static str, serde_json::Value)> {
         ("list_ai_models", serde_json::json!({ "accountId": "missing", "endpoint": "embedding" })),
         ("select_ai_chat_model", serde_json::json!({ "accountId": "missing", "model": "chat" })),
         ("select_ai_embedding_model", serde_json::json!({ "accountId": "missing", "model": "embedding" })),
-        ("set_ai_thinking", serde_json::json!({ "accountId": "missing", "enabled": true })),
+        ("set_ai_thinking", serde_json::json!({ "accountId": "missing", "level": "high" })),
+        ("set_ai_thinking_budget", serde_json::json!({ "accountId": "missing", "tokens": 8192 })),
         ("set_ai_context_window", serde_json::json!({ "accountId": "missing", "tokens": 32768 })),
         ("start_ai_index", serde_json::json!({ "accountId": "missing" })),
         ("cancel_ai_index", serde_json::json!({ "accountId": "missing" })),
@@ -673,7 +674,11 @@ fn configure_ai_through_ipc(
         ),
         (
             "set_ai_thinking",
-            serde_json::json!({ "accountId": "ai-ipc", "enabled": true }),
+            serde_json::json!({ "accountId": "ai-ipc", "level": "medium" }),
+        ),
+        (
+            "set_ai_thinking_budget",
+            serde_json::json!({ "accountId": "ai-ipc", "tokens": 8192 }),
         ),
         (
             "set_ai_context_window",

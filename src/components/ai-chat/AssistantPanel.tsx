@@ -231,7 +231,7 @@ export function AssistantPanel({
         onOpenAiSettings={onOpenAiSettings}
       />
       {available && config && (
-        <AssistantComposer inputRef={prompt} defaultThinking={config.thinkingEnabled} />
+        <AssistantComposer inputRef={prompt} defaultThinking={config.thinkingLevel} />
       )}
     </section>
   );

@@ -3,12 +3,16 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 use latentmail_lib::{
     ai::{
-        commands::{SetAiContextWindowPayload, SetAiThinkingPayload, StartAiChatPayload},
+        commands::{
+            SetAiContextWindowPayload, SetAiThinkingBudgetPayload, SetAiThinkingPayload,
+            StartAiChatPayload,
+        },
         harness::{
             budget::{
-                compaction_max_tokens, compaction_trigger_tokens, estimate_definitions_tokens,
-                estimate_request_tokens, fixed_overhead_tokens, per_tool_result_char_cap,
-                reply_reserve_tokens, summary_word_budget, ContextBudgets, HarnessLimits,
+                answer_reserve_tokens, compaction_max_tokens, compaction_trigger_tokens,
+                effective_thinking, estimate_definitions_tokens, estimate_request_tokens,
+                fixed_overhead_tokens, per_tool_result_char_cap, reply_reserve_tokens,
+                summary_word_budget, ContextBudgets, HarnessLimits,
                 DEFAULT_MAX_CALLS_PER_ROUND, DEFAULT_ROUND_LIMIT,
             },
             events::{
@@ -19,10 +23,15 @@ use latentmail_lib::{
             references::ReferenceEntry,
             transcript::{PinnedCatalogue, ProviderMessagesInput, ToolCallRecord, ToolResultRecord, Transcript, TranscriptTurn},
         },
-        provider::{ProviderError, ThinkingMode, ToolDefinition},
+        provider::{ProviderError, Thinking, ToolDefinition},
         tools::{CatalogueDetail, ToolOutcomeStatus},
     },
-    storage::MIN_CONTEXT_WINDOW_TOKENS,
+    storage::{ThinkingLevel, MIN_CONTEXT_WINDOW_TOKENS},
+};
+
+const MEDIUM_THINKING: Thinking = Thinking {
+    level: ThinkingLevel::Medium,
+    budget_tokens: 4_096,
 };
 use serde_json::{json, Value};
 
@@ -372,14 +381,14 @@ fn command_payloads_deserialize_exact_camel_case_contract() {
         "sessionId": "sess-1",
         "question": "Summarise this thread",
         "openThreadId": "thread-7",
-        "thinkingOverride": false,
+        "thinkingOverride": "high",
     }))
     .unwrap();
     assert_eq!(with_thread.account_id, "acc-1");
     assert_eq!(with_thread.session_id, "sess-1");
     assert_eq!(with_thread.question, "Summarise this thread");
     assert_eq!(with_thread.open_thread_id.as_deref(), Some("thread-7"));
-    assert_eq!(with_thread.thinking_override, Some(false));
+    assert_eq!(with_thread.thinking_override, Some(ThinkingLevel::High));
 
     let without_thread: StartAiChatPayload = serde_json::from_value(json!({
         "accountId": "acc-1",
@@ -392,10 +401,37 @@ fn command_payloads_deserialize_exact_camel_case_contract() {
 
     let thinking: SetAiThinkingPayload = serde_json::from_value(json!({
         "accountId": "acc-1",
-        "enabled": true,
+        "level": "low",
     }))
     .unwrap();
-    assert!(thinking.enabled);
+    assert_eq!(thinking.level, ThinkingLevel::Low);
+
+    let unknown_level = serde_json::from_value::<SetAiThinkingPayload>(json!({
+        "accountId": "acc-1",
+        "level": "extreme",
+    }));
+    assert!(unknown_level.is_err());
+
+    let budget: SetAiThinkingBudgetPayload = serde_json::from_value(json!({
+        "accountId": "acc-1",
+        "tokens": 8_192,
+    }))
+    .unwrap();
+    assert_eq!(budget.tokens, Some(8_192));
+
+    let cleared_budget: SetAiThinkingBudgetPayload = serde_json::from_value(json!({
+        "accountId": "acc-1",
+        "tokens": null,
+    }))
+    .unwrap();
+    assert_eq!(cleared_budget.tokens, None);
+
+    let extra_high: SetAiThinkingPayload = serde_json::from_value(json!({
+        "accountId": "acc-1",
+        "level": "xhigh",
+    }))
+    .unwrap();
+    assert_eq!(extra_high.level, ThinkingLevel::Xhigh);
 
     let window: SetAiContextWindowPayload = serde_json::from_value(json!({
         "accountId": "acc-1",
@@ -407,15 +443,17 @@ fn command_payloads_deserialize_exact_camel_case_contract() {
 
 #[test]
 fn derived_budgets_match_specification_and_five_capped_results_fit_16k_with_thinking_on() {
-    assert_eq!(reply_reserve_tokens(16_384, ThinkingMode::Off), 2_048);
-    assert_eq!(reply_reserve_tokens(16_384, ThinkingMode::On), 4_096);
-    assert_eq!(reply_reserve_tokens(32_768, ThinkingMode::Off), 4_096);
-    assert_eq!(reply_reserve_tokens(32_768, ThinkingMode::On), 8_192);
-    assert_eq!(reply_reserve_tokens(262_144, ThinkingMode::On), 16_384);
+    assert_eq!(reply_reserve_tokens(16_384, Thinking::OFF), 2_048);
+    assert_eq!(reply_reserve_tokens(16_384, MEDIUM_THINKING), 6_144);
+    assert_eq!(reply_reserve_tokens(32_768, Thinking::OFF), 4_096);
+    assert_eq!(reply_reserve_tokens(32_768, MEDIUM_THINKING), 8_192);
+    assert_eq!(reply_reserve_tokens(262_144, Thinking::OFF), 16_384);
+    assert_eq!(reply_reserve_tokens(262_144, MEDIUM_THINKING), 20_480);
+    assert_eq!(answer_reserve_tokens(262_144), 16_384);
     assert_eq!(summary_word_budget(16_384), 950);
     assert_eq!(summary_word_budget(32_768), 1_950);
     assert_eq!(compaction_max_tokens(32_768), 3_250);
-    assert_eq!(compaction_trigger_tokens(16_384, ThinkingMode::On), 12_288);
+    assert_eq!(compaction_trigger_tokens(16_384, MEDIUM_THINKING), 10_240);
     assert_eq!(estimate_definitions_tokens(&[]), 0);
 
     let limits = HarnessLimits::default();
@@ -433,6 +471,35 @@ fn derived_budgets_match_specification_and_five_capped_results_fit_16k_with_thin
     assert_five_capped_results_fit_minimum_window();
 }
 
+#[test]
+fn thinking_budget_is_capped_at_a_quarter_of_the_window_and_dropped_when_thinking_is_off() {
+    let oversized = Thinking {
+        level: ThinkingLevel::High,
+        budget_tokens: 100_000,
+    };
+    assert_eq!(
+        effective_thinking(32_768, oversized),
+        Thinking {
+            level: ThinkingLevel::High,
+            budget_tokens: 8_192,
+        }
+    );
+    assert_eq!(reply_reserve_tokens(32_768, oversized), 12_288);
+    assert_eq!(effective_thinking(32_768, MEDIUM_THINKING), MEDIUM_THINKING);
+
+    let none_with_budget = Thinking {
+        level: ThinkingLevel::None,
+        budget_tokens: 9_999,
+    };
+    assert_eq!(effective_thinking(32_768, none_with_budget), Thinking::OFF);
+    assert_eq!(reply_reserve_tokens(32_768, none_with_budget), 4_096);
+
+    let budgets = ContextBudgets::derive(32_768, oversized, 0);
+    assert_eq!(budgets.thinking.budget_tokens, 8_192);
+    assert_eq!(budgets.reply_reserve, 12_288);
+    assert!(budgets.thinking.budget_tokens < budgets.reply_reserve);
+}
+
 fn assert_five_capped_results_fit_minimum_window() {
     let min_window = usize::try_from(MIN_CONTEXT_WINDOW_TOKENS).unwrap();
     let system_prompt = render_system_prompt(&SystemPromptInput {
@@ -442,10 +509,10 @@ fn assert_five_capped_results_fit_minimum_window() {
     let tool_reference = render_tool_reference(true);
     let definitions = sample_ten_tool_definitions();
     let fixed_overhead = fixed_overhead_tokens(&system_prompt, &tool_reference, &definitions);
-    let budgets = ContextBudgets::derive(min_window, ThinkingMode::On, fixed_overhead);
+    let budgets = ContextBudgets::derive(min_window, MEDIUM_THINKING, fixed_overhead);
     assert_eq!(
         budgets.per_tool_result_char_cap,
-        per_tool_result_char_cap(min_window, ThinkingMode::On, fixed_overhead)
+        per_tool_result_char_cap(min_window, MEDIUM_THINKING, fixed_overhead)
     );
     assert!(budgets.per_tool_result_char_cap > 0);
 

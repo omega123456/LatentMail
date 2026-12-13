@@ -12,14 +12,14 @@ use latentmail_lib::{
     ai::{
         commands::{self, StartAiChatPayload},
         harness::{
-            budget::{estimate_tokens, reply_reserve_tokens, HarnessLimits},
+            budget::{effective_thinking, estimate_tokens, reply_reserve_tokens, HarnessLimits},
             references::MessageIdentity,
             session::{ConversationCommit, SessionBeginRequest},
             start_with,
             transcript::{Transcript, TranscriptTurn},
             HarnessConfig, StartRunInput,
         },
-        provider::ThinkingMode,
+        provider::Thinking,
         tools::{
             parse_json_args, tool_schema, CanonicalInput, Tool, ToolContext, ToolDisplay,
             search_messages::{SearchMessagesArgs, SearchMessagesTool, SEARCH_MESSAGES_NAME, SEARCH_PAGE_SIZE},
@@ -30,7 +30,7 @@ use latentmail_lib::{
     },
     events::AI_CHAT_EVENT,
     ipc::{AppServices, CommandPayload},
-    storage::{Account, AccountRepository, Storage},
+    storage::{Account, AccountRepository, Storage, ThinkingLevel},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1356,7 +1356,7 @@ async fn thinking_on_emits_single_no_thinking_returned_event_only_for_round_one(
             fixture.app.handle(),
             ThinkingUpdate {
                 account_id: "acc-1".into(),
-                enabled: true,
+                level: ThinkingLevel::Medium,
             },
         )
         .await
@@ -1560,7 +1560,10 @@ fn assert_estimates_match_requests(events: &[Value], requests: &[Value]) {
     }
 }
 
-async fn ask_with_override(fixture: &LoopFixture, thinking_override: Option<bool>) -> String {
+async fn ask_with_override(
+    fixture: &LoopFixture,
+    thinking_override: Option<ThinkingLevel>,
+) -> String {
     commands::start_ai_chat(
         AppServices::new(fixture.app.handle()),
         CommandPayload(StartAiChatPayload {
@@ -1580,7 +1583,7 @@ async fn thinking_override_controls_routing_and_reserve_without_changing_the_def
     let server = MockServer::start().await;
     let captured = mount_script(&server, vec![sse_response(&sse_text("Answer")); 3]).await;
     let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
-    ask_with_override(&fixture, Some(true)).await;
+    ask_with_override(&fixture, Some(ThinkingLevel::High)).await;
     wait_for_done(&fixture.events, 1).await;
     fixture
         .service
@@ -1588,30 +1591,42 @@ async fn thinking_override_controls_routing_and_reserve_without_changing_the_def
             fixture.app.handle(),
             ThinkingUpdate {
                 account_id: "acc-1".into(),
-                enabled: true,
+                level: ThinkingLevel::Low,
             },
         )
         .await
         .unwrap();
-    ask_with_override(&fixture, Some(false)).await;
+    ask_with_override(&fixture, Some(ThinkingLevel::None)).await;
     wait_for_done(&fixture.events, 2).await;
     ask_with_override(&fixture, None).await;
     wait_for_done(&fixture.events, 3).await;
 
     let requests = captured.lock().unwrap();
-    let expected = [ThinkingMode::On, ThinkingMode::Off, ThinkingMode::On];
-    assert_eq!(requests.len(), expected.len());
-    for (request, mode) in requests.iter().zip(expected) {
-        assert_eq!(
-            request["max_tokens"],
-            reply_reserve_tokens(CHAT_WINDOW, mode)
-        );
-        assert_eq!(
-            request.get("reasoning_effort").is_none(),
-            mode == ThinkingMode::On
-        );
-        assert!(request.get("stream_options").is_none());
+    let expected_levels = [ThinkingLevel::High, ThinkingLevel::None, ThinkingLevel::Low];
+    assert_eq!(requests.len(), expected_levels.len());
+    for (request, level) in requests.iter().zip(expected_levels) {
+        assert_round_carries_thinking_level(request, level);
     }
+}
+
+fn assert_round_carries_thinking_level(request: &Value, level: ThinkingLevel) {
+    let requested = Thinking {
+        level: level,
+        budget_tokens: usize::try_from(level.default_budget_tokens()).unwrap(),
+    };
+    assert_eq!(
+        request["max_tokens"],
+        reply_reserve_tokens(CHAT_WINDOW, requested)
+    );
+    assert_eq!(request["reasoning_effort"], level.as_str());
+    assert!(request.get("stream_options").is_none());
+    if !level.is_on() {
+        return;
+    }
+    assert_eq!(
+        request["thinking"]["budget_tokens"],
+        effective_thinking(CHAT_WINDOW, requested).budget_tokens
+    );
 }
 
 #[tokio::test]
@@ -1653,14 +1668,20 @@ async fn malformed_and_zero_usage_leave_the_answer_and_estimate_intact() {
     assert_estimates_match_requests(&events, &captured.lock().unwrap());
 }
 
+fn tools_unsupported_response() -> ResponseTemplate {
+    ResponseTemplate::new(400)
+        .set_body_json(json!({"error": {"message": "This model does not support tool calling"}}))
+}
+
 #[tokio::test]
 async fn provider_errors_and_start_ai_chat_command_map_outcomes_cleanly() {
     let server = MockServer::start().await;
     mount_script(
         &server,
         vec![
-            ResponseTemplate::new(400)
-                .set_body_json(json!({"error": {"message": "This model does not support tool calling"}})),
+            tools_unsupported_response(),
+            tools_unsupported_response(),
+            tools_unsupported_response(),
             ResponseTemplate::new(401).set_body_json(json!({"error": {"message": "bad key"}})),
             sse_response(&sse_text("Command succeeded")),
         ],
@@ -1674,7 +1695,7 @@ async fn provider_errors_and_start_ai_chat_command_map_outcomes_cleanly() {
             fixture.app.handle(),
             ThinkingUpdate {
                 account_id: "acc-1".into(),
-                enabled: true,
+                level: ThinkingLevel::Medium,
             },
         )
         .await

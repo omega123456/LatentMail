@@ -1,0 +1,1 @@
+export const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;

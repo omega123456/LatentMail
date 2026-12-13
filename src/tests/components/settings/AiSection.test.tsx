@@ -4,8 +4,7 @@ import { expect, it } from 'vitest';
 import { AiSection } from '@/components/settings/AiSection';
 import { ipc } from '@/tests/ipc-mock';
 import { renderWithQueryClient } from '@/tests/render-with-query-client';
-
-const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '../../ai-config-defaults';
 
 it('renders one AI card for each configured account', async () => {
   ipc.override('read_ai_configs', [
@@ -22,7 +21,8 @@ it('renders one AI card for each configured account', async () => {
       hasApiKey: false,
       hasEmbeddingApiKey: false,
       indexPaused: false,
-      thinkingEnabled: false,
+      thinkingLevel: 'none',
+      thinkingBudgetTokens: null,
       contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     },
     {
@@ -38,7 +38,8 @@ it('renders one AI card for each configured account', async () => {
       hasApiKey: false,
       hasEmbeddingApiKey: false,
       indexPaused: false,
-      thinkingEnabled: false,
+      thinkingLevel: 'none',
+      thinkingBudgetTokens: null,
       contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     },
   ]);
@@ -63,7 +64,8 @@ it('allows every card to be collapsed after the default setup card opens', async
       hasApiKey: false,
       hasEmbeddingApiKey: false,
       indexPaused: false,
-      thinkingEnabled: false,
+      thinkingLevel: 'none',
+      thinkingBudgetTokens: null,
       contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     },
   ]);

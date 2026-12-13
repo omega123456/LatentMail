@@ -31,6 +31,7 @@ use latentmail_lib::{
     storage::{
         Account, AccountAiConfigRepository, AccountRepository, EmbeddingModelSpec,
         EmbeddingRepository, HtmlPresence, Message, MessageEmbedding, MessageRepository, Storage,
+        ThinkingLevel,
     },
 };
 use schemars::JsonSchema;
@@ -781,7 +782,7 @@ async fn follow_up_carries_interim_text_and_tool_results_never_thinking_and_refu
             fixture.app.handle(),
             ThinkingUpdate {
                 account_id: "acc-1".into(),
-                enabled: true,
+                level: ThinkingLevel::Medium,
             },
         )
         .await

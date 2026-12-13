@@ -5,13 +5,13 @@ import { formatZoom, MAX_ZOOM, MIN_ZOOM, ZOOM_STEPS, type ZoomMode } from '@/lib
 import type { ZoomPreset } from '@/lib/attachments/useZoom';
 import { ICON_SIZE } from '@/components/shared/icon-size';
 import { POPOVER_SIDE_OFFSET_PX } from '@/components/shared/floating-offsets';
+import { menuItemClass } from '@/components/shared/styles';
 
 const iconButtonClass =
   'cursor-pointer rounded-chip p-1.5 hover:bg-surface-container aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-primary dark:hover:bg-dark-surface-container dark:aria-disabled:hover:bg-transparent';
 const contentClass =
   'z-50 flex min-w-40 flex-col gap-0.5 rounded-md border border-outline-variant/40 bg-surface-container-lowest p-1 shadow-sm dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest';
-const itemClass =
-  'flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-body-sm tabular-nums text-on-surface outline-none data-[highlighted]:bg-surface-container-high data-[state=checked]:font-semibold data-[state=checked]:text-primary dark:text-dark-on-surface dark:data-[highlighted]:bg-dark-surface-container-high dark:data-[state=checked]:text-dark-primary';
+const itemClass = `flex items-center gap-2 tabular-nums ${menuItemClass}`;
 
 const FIT_PRESETS: { value: ZoomMode; label: string }[] = [
   { value: 'fit-width', label: 'Fit width' },

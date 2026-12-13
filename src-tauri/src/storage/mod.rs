@@ -6,8 +6,10 @@ mod repositories;
 pub mod retrieval;
 
 pub use ai_config::{
-    AccountAiConfig, AccountAiConfigRepository, EmbeddingModelSpec, DEFAULT_CONTEXT_WINDOW_TOKENS,
-    MAX_CONTEXT_WINDOW_TOKENS, MIN_CONTEXT_WINDOW_TOKENS,
+    AccountAiConfig, AccountAiConfigRepository, EmbeddingModelSpec, ThinkingLevel,
+    DEFAULT_CONTEXT_WINDOW_TOKENS, HIGH_THINKING_BUDGET_TOKENS, LOW_THINKING_BUDGET_TOKENS,
+    MAX_CONTEXT_WINDOW_TOKENS, MAX_THINKING_BUDGET_TOKENS, MEDIUM_THINKING_BUDGET_TOKENS,
+    MIN_CONTEXT_WINDOW_TOKENS, MIN_THINKING_BUDGET_TOKENS, XHIGH_THINKING_BUDGET_TOKENS,
 };
 pub use embeddings::{
     EmbeddingBacklog, EmbeddingCounts, EmbeddingRepository, MessageEmbedding, NearestPassage,

@@ -12,7 +12,7 @@ use latentmail_lib::{
             prompt::{render_system_prompt, render_tool_reference, SystemPromptInput},
             references::{MessageIdentity, ReferenceStore},
         },
-        provider::ThinkingMode,
+        provider::Thinking,
         tools::{
             current_view::CURRENT_VIEW_NAME,
             execute_safely,
@@ -26,7 +26,8 @@ use latentmail_lib::{
     storage::{
         Account, AccountRepository, Attachment, AttachmentRepository, HtmlPresence, Label,
         LabelMembershipChange, LabelRepository, Message, MessageKey, MessageRepository,
-        RecipientRolesUpdate, Storage, ThreadRepository, MIN_CONTEXT_WINDOW_TOKENS,
+        RecipientRolesUpdate, Storage, ThinkingLevel, ThreadRepository,
+        MEDIUM_THINKING_BUDGET_TOKENS, MIN_CONTEXT_WINDOW_TOKENS,
     },
 };
 use tauri::Manager;
@@ -421,7 +422,11 @@ pub(super) fn minimum_window_result_char_cap() -> usize {
         &every_tool.definitions(),
     );
     let minimum_window = usize::try_from(MIN_CONTEXT_WINDOW_TOKENS).unwrap();
-    per_tool_result_char_cap(minimum_window, ThinkingMode::On, fixed_overhead)
+    let medium_thinking = Thinking {
+        level: ThinkingLevel::Medium,
+        budget_tokens: usize::try_from(MEDIUM_THINKING_BUDGET_TOKENS).unwrap(),
+    };
+    per_tool_result_char_cap(minimum_window, medium_thinking, fixed_overhead)
 }
 
 fn seed_long_thread(storage: &Storage) -> Message {

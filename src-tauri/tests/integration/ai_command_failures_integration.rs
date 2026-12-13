@@ -1,13 +1,14 @@
 use latentmail_lib::ai::commands::{
     SelectAiChatModelPayload, SelectAiEmbeddingModelPayload, SetAiBaseUrlPayload,
-    SetAiContextWindowPayload, SetAiEnabledPayload, SetAiThinkingPayload,
+    SetAiContextWindowPayload, SetAiEnabledPayload, SetAiThinkingBudgetPayload,
+    SetAiThinkingPayload,
 };
 use latentmail_lib::ai::{commands::AiEndpointPayload, AiEndpoint};
 use latentmail_lib::ipc::{AppServices, CommandPayload};
 use latentmail_lib::sync::SyncEngineDeps;
 use latentmail_lib::{
     ai::{commands, AiService},
-    storage::{Account, AccountRepository, Storage},
+    storage::{Account, AccountRepository, Storage, ThinkingLevel},
     sync::{create_queue_engine, noop_event_sink, SyncEngine, WorkRegistry},
 };
 use tauri::Manager;
@@ -232,7 +233,16 @@ async fn assert_assistant_settings_fail_on_unreadable_db(
         AppServices::new(app.handle()),
         CommandPayload(SetAiThinkingPayload {
             account_id: "account".into(),
-            enabled: true
+            level: ThinkingLevel::High
+        })
+    )
+    .await
+    .is_err());
+    assert!(commands::set_ai_thinking_budget(
+        AppServices::new(app.handle()),
+        CommandPayload(SetAiThinkingBudgetPayload {
+            account_id: "account".into(),
+            tokens: Some(8_192)
         })
     )
     .await

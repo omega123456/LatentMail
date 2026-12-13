@@ -11,12 +11,12 @@ import { useSearchStore } from '@/stores/search';
 import type { AiConfig, AiIndexStatus } from '@/lib/types/ipc';
 import { AssistantChatEvents } from '@/lib/ai/chat-events';
 import { captureConsole } from '@/tests/console';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '../../ai-config-defaults';
 
 const AVAILABLE_MODEL_COUNT = 4;
 const CLOSE_REQUESTS = 2;
 const QUESTION_AND_ANSWER = 2;
 const INITIAL_CHECK_AND_RETRY = 2;
-const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
 
 const config = (overrides: Partial<AiConfig> = {}): AiConfig => ({
   accountId: 'account-1',
@@ -31,7 +31,8 @@ const config = (overrides: Partial<AiConfig> = {}): AiConfig => ({
   hasApiKey: true,
   hasEmbeddingApiKey: false,
   indexPaused: false,
-  thinkingEnabled: false,
+  thinkingLevel: 'none',
+  thinkingBudgetTokens: null,
   contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
   ...overrides,
 });
@@ -201,6 +202,22 @@ it('stops a running answer on the first Escape and closes the panel on the secon
   expect(onClose).toHaveBeenCalledTimes(CLOSE_REQUESTS);
   expect(windowEscape).not.toHaveBeenCalled();
   window.removeEventListener('keydown', windowEscape);
+});
+
+it('closes only the Thinking menu on Escape and leaves the panel open', async () => {
+  const user = userEvent.setup();
+  ready();
+  const { onClose } = renderPanel();
+  const trigger = await screen.findByRole('button', { name: /^Thinking, / });
+
+  await user.click(trigger);
+  expect(await screen.findByRole('menu')).toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+  expect(onClose).not.toHaveBeenCalled();
+
+  await user.keyboard('{Escape}');
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 it('retains model waits across panel remounts and lets Stop dismiss a forced wait', async () => {

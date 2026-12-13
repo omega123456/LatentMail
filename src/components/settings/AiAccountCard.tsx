@@ -68,7 +68,8 @@ function ExpandedAccountBody({
       <AiAssistantSection
         accountId={config.accountId}
         accountEmail={config.email}
-        thinkingEnabled={config.thinkingEnabled}
+        thinkingLevel={config.thinkingLevel}
+        thinkingBudgetTokens={config.thinkingBudgetTokens}
         contextWindowTokens={config.contextWindowTokens}
         onChanged={onChanged}
       />

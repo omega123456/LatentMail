@@ -23,7 +23,7 @@ use tauri::{AppHandle, Runtime};
 use crate::{
     ai::{
         provider::{
-            Provider, ProviderError, RoundDelta, RoundOutput, RoundRequest, ThinkingMode, ToolCall,
+            Provider, ProviderError, RoundDelta, RoundOutput, RoundRequest, Thinking, ToolCall,
             ToolDefinition,
         },
         tools::{
@@ -34,7 +34,7 @@ use crate::{
         },
         AiService,
     },
-    storage::DEFAULT_CONTEXT_WINDOW_TOKENS,
+    storage::{ThinkingLevel, DEFAULT_CONTEXT_WINDOW_TOKENS},
 };
 
 use self::{
@@ -84,7 +84,7 @@ pub struct StartRunInput<'a, R: Runtime> {
     pub app: AppHandle<R>,
     pub service: &'a AiService,
     pub request: SessionBeginRequest<'a>,
-    pub thinking_override: Option<bool>,
+    pub thinking_override: Option<ThinkingLevel>,
 }
 
 pub fn validate_question(question: &str) -> Result<String, String> {
@@ -98,6 +98,10 @@ pub fn validate_question(question: &str) -> Result<String, String> {
         ));
     }
     Ok(trimmed.to_owned())
+}
+
+fn stored_token_count(stored: i64, fallback: i64) -> usize {
+    usize::try_from(stored).unwrap_or(usize::try_from(fallback).unwrap_or_default())
 }
 
 pub async fn start<R: Runtime>(input: StartRunInput<'_, R>) -> Result<String, String> {
@@ -115,15 +119,20 @@ pub async fn start_with<R: Runtime>(
     let chat_model = account_config
         .chat_model
         .ok_or_else(|| "Select a chat model first".to_owned())?;
-    let thinking_enabled = input
+    let level = input
         .thinking_override
-        .unwrap_or(account_config.thinking_enabled);
-    let thinking = match thinking_enabled {
-        true => ThinkingMode::On,
-        false => ThinkingMode::Off,
+        .unwrap_or(account_config.thinking_level);
+    let thinking = Thinking {
+        level: level,
+        budget_tokens: stored_token_count(
+            level.budget_tokens(account_config.thinking_budget_tokens),
+            level.default_budget_tokens(),
+        ),
     };
-    let context_window = usize::try_from(account_config.context_window_tokens)
-        .unwrap_or(usize::try_from(DEFAULT_CONTEXT_WINDOW_TOKENS).unwrap_or(32_768));
+    let context_window = stored_token_count(
+        account_config.context_window_tokens,
+        DEFAULT_CONTEXT_WINDOW_TOKENS,
+    );
     let provider = input
         .service
         .chat_provider(input.request.account_id)
@@ -176,7 +185,7 @@ struct RunnerInit<R: Runtime> {
     run: SessionRun,
     account_email: String,
     chat_model: String,
-    thinking: ThinkingMode,
+    thinking: Thinking,
     context_window: usize,
 }
 
@@ -258,7 +267,6 @@ struct HarnessRunner<R: Runtime> {
     emitter: ChatEventEmitter<R>,
     account_email: String,
     chat_model: String,
-    thinking: ThinkingMode,
     part_counter: AtomicUsize,
     call_ids: HashSet<String>,
     hooks: HookSet,
@@ -303,7 +311,6 @@ impl<R: Runtime> HarnessRunner<R> {
             emitter: emitter,
             account_email: init.account_email,
             chat_model: init.chat_model,
-            thinking: init.thinking,
             part_counter: AtomicUsize::new(0),
             call_ids: HashSet::new(),
             hooks: HookSet::standard(),
@@ -642,7 +649,7 @@ impl<R: Runtime> HarnessRunner<R> {
             messages: messages,
             tools: tools,
             max_tokens: max_tokens,
-            thinking: self.thinking,
+            thinking: self.budgets.thinking,
             cancel: &self.run.cancel,
         };
         let stream_future = async {
@@ -694,7 +701,7 @@ impl<R: Runtime> HarnessRunner<R> {
     ) -> RoundDeltaTracker<R> {
         RoundDeltaTracker {
             emitter: self.emitter.clone(),
-            thinking: self.thinking,
+            thinking: self.budgets.thinking,
             round: round,
             thinking_part_id: self.next_part_id("thinking"),
             text_part_id: self.next_part_id("text"),
@@ -1120,7 +1127,7 @@ enum StreamAttempt {
 
 struct RoundDeltaTracker<R: Runtime> {
     emitter: ChatEventEmitter<R>,
-    thinking: ThinkingMode,
+    thinking: Thinking,
     round: usize,
     thinking_part_id: String,
     text_part_id: String,
@@ -1139,7 +1146,10 @@ impl<R: Runtime> RoundDeltaTracker<R> {
     }
 
     fn handle_thinking_delta(&mut self, text: &str) {
-        if self.thinking != ThinkingMode::On || text.is_empty() {
+        if !self.thinking.is_on() {
+            return;
+        }
+        if text.is_empty() {
             return;
         }
         if self.thinking_started_at.is_none() {
@@ -1168,7 +1178,10 @@ impl<R: Runtime> RoundDeltaTracker<R> {
     }
 
     fn close_thinking_before_output(&mut self) {
-        if self.thinking != ThinkingMode::On || self.thinking_finished {
+        if !self.thinking.is_on() {
+            return;
+        }
+        if self.thinking_finished {
             return;
         }
         if let Some(started_at) = self.thinking_started_at {

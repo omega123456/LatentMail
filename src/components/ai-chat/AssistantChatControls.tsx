@@ -1,6 +1,6 @@
-import { SettingSwitch } from '@/components/settings/primitives';
-import type { AiChatContextUsage } from '@/lib/types/ipc';
+import type { AiChatContextUsage, ThinkingLevel } from '@/lib/types/ipc';
 import { useAssistantStore } from '@/stores/assistant';
+import { AssistantThinkingMenu } from './AssistantThinkingMenu';
 
 const FULL_WINDOW = 100;
 const WARNING_PERCENT = 90;
@@ -71,29 +71,15 @@ export function AssistantChatControls({
   defaultThinking,
   streaming,
 }: {
-  defaultThinking: boolean;
+  defaultThinking: ThinkingLevel;
   streaming: boolean;
 }) {
   const usage = useAssistantStore((assistant) => assistant.contextUsage);
-  const override = useAssistantStore((assistant) => assistant.thinkingOverride);
-  const setThinking = useAssistantStore((assistant) => assistant.setThinkingOverride);
-  const enabled = override ?? defaultThinking;
-  const hint = streaming
-    ? 'Thinking is locked while answering.'
-    : 'For this chat only. The model may ignore this preference.';
   return (
     <>
       <ContextWarning usage={usage} />
       <div className="flex flex-wrap items-center justify-between gap-2 text-label-md text-on-surface-variant dark:text-dark-on-surface-variant">
-        <label title={hint} className="flex items-center gap-1.5 has-disabled:opacity-60">
-          <SettingSwitch
-            label="Thinking"
-            checked={enabled}
-            disabled={streaming}
-            onChange={setThinking}
-          />
-          Thinking {enabled ? 'On' : 'Off'}
-        </label>
+        <AssistantThinkingMenu accountDefault={defaultThinking} answering={streaming} />
         <ContextReading usage={usage} />
       </div>
     </>

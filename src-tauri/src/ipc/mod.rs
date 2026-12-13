@@ -133,6 +133,7 @@ macro_rules! app_invoke_handler {
             crate::ai::commands::select_ai_chat_model,
             crate::ai::commands::select_ai_embedding_model,
             crate::ai::commands::set_ai_thinking,
+            crate::ai::commands::set_ai_thinking_budget,
             crate::ai::commands::set_ai_context_window,
             crate::ai::commands::read_ai_index_status,
             crate::ai::commands::start_ai_index,

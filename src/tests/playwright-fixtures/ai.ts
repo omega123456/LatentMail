@@ -1,6 +1,5 @@
 import type { IpcCommandMap } from '@/lib/types/ipc';
-
-const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '../ai-config-defaults';
 
 export const playwrightAiConfigs = [
   {
@@ -16,7 +15,8 @@ export const playwrightAiConfigs = [
     hasApiKey: false,
     hasEmbeddingApiKey: false,
     indexPaused: false,
-    thinkingEnabled: true,
+    thinkingLevel: 'medium',
+    thinkingBudgetTokens: null,
     contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
   },
   {
@@ -32,7 +32,8 @@ export const playwrightAiConfigs = [
     hasApiKey: true,
     hasEmbeddingApiKey: false,
     indexPaused: false,
-    thinkingEnabled: false,
+    thinkingLevel: 'none',
+    thinkingBudgetTokens: null,
     contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
   },
 ] satisfies IpcCommandMap['read_ai_configs']['result'];

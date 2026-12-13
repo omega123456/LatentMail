@@ -2,8 +2,7 @@ import { screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { AiAccountCard } from '@/components/settings/AiAccountCard';
 import { renderWithQueryClient } from '@/tests/render-with-query-client';
-
-const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '../../ai-config-defaults';
 
 it('keeps disabled account configuration hidden', () => {
   renderWithQueryClient(
@@ -22,7 +21,8 @@ it('keeps disabled account configuration hidden', () => {
         hasApiKey: false,
         hasEmbeddingApiKey: false,
         indexPaused: false,
-        thinkingEnabled: false,
+        thinkingLevel: 'none',
+        thinkingBudgetTokens: null,
         contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
       }}
       onToggle={() => undefined}
@@ -51,7 +51,8 @@ it('places the embedding endpoint after Connection and Assistant between Models 
         hasApiKey: false,
         hasEmbeddingApiKey: false,
         indexPaused: false,
-        thinkingEnabled: true,
+        thinkingLevel: 'medium',
+        thinkingBudgetTokens: null,
         contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
       }}
       onToggle={() => undefined}

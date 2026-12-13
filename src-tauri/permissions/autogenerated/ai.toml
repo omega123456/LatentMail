@@ -80,8 +80,13 @@ commands.allow = ["cancel_ai_chat"]
 
 [[permission]]
 identifier = "allow-set-ai-thinking"
-description = "Enables toggling assistant thinking mode for an account."
+description = "Enables setting the assistant thinking level for an account."
 commands.allow = ["set_ai_thinking"]
+
+[[permission]]
+identifier = "allow-set-ai-thinking-budget"
+description = "Enables setting the assistant thinking budget for an account."
+commands.allow = ["set_ai_thinking_budget"]
 
 [[permission]]
 identifier = "allow-set-ai-context-window"

@@ -5,6 +5,7 @@ import type {
   AiChatEvent,
   AiChatOutcome,
   AiChatSource,
+  ThinkingLevel,
 } from '@/lib/types/ipc';
 import type { AssistantMessage, AssistantRole } from '../assistant';
 import {
@@ -24,7 +25,7 @@ import {
 
 export type AssistantData = {
   sessionId: string;
-  thinkingOverride: boolean | undefined;
+  thinkingOverride: ThinkingLevel | undefined;
   contextUsage: AiChatContextUsage | null;
   accountId: string | null;
   messages: AssistantMessage[];

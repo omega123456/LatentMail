@@ -1,7 +1,7 @@
 use latentmail_lib::ai::AiEndpoint;
 use latentmail_lib::{
     ai::{credentials, provider::ProviderError, AiConfigDto},
-    storage::Storage,
+    storage::{Storage, ThinkingLevel},
 };
 
 #[test]
@@ -85,7 +85,8 @@ fn keys_are_absent_from_database_payloads_and_provider_errors() {
         has_api_key: true,
         has_embedding_api_key: false,
         index_paused: false,
-        thinking_enabled: false,
+        thinking_level: ThinkingLevel::None,
+        thinking_budget_tokens: None,
         context_window_tokens: 32_768,
     })
     .unwrap();

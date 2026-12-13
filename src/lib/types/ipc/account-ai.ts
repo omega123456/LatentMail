@@ -8,6 +8,8 @@ export interface Account {
 
 export type AiEndpoint = 'shared' | 'embedding';
 
+export type ThinkingLevel = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
+
 export interface AiConfig {
   accountId: string;
   email: string;
@@ -21,7 +23,8 @@ export interface AiConfig {
   hasApiKey: boolean;
   hasEmbeddingApiKey: boolean;
   indexPaused: boolean;
-  thinkingEnabled: boolean;
+  thinkingLevel: ThinkingLevel;
+  thinkingBudgetTokens: number | null;
   contextWindowTokens: number;
 }
 

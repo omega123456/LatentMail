@@ -1,7 +1,7 @@
 import { getTime, parseISO, secondsToMilliseconds } from 'date-fns';
 import type { AiChatEvent, AiChatEventIdentity, IpcCommandMap } from '@/lib/types/ipc';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '../ai-config-defaults';
 
-const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
 const CATALOGUE_TOOL_COUNT = 9;
 const SEARCH_RESULT_COUNT = 2;
 const BILL_RESULT_COUNT = 14;
@@ -59,7 +59,8 @@ export const playwrightAiChatReadyConfigs = [
     hasApiKey: false,
     hasEmbeddingApiKey: false,
     indexPaused: false,
-    thinkingEnabled: true,
+    thinkingLevel: 'medium',
+    thinkingBudgetTokens: null,
     contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
   },
 ] satisfies IpcCommandMap['read_ai_configs']['result'];

@@ -4,21 +4,24 @@ use std::sync::{Arc, Mutex};
 use latentmail_lib::{
     ai::{
         commands::{
-            self, SetAiContextWindowPayload, SetAiEnabledPayload, SetAiThinkingPayload,
-            StartAiChatPayload,
+            self, SetAiContextWindowPayload, SetAiEnabledPayload, SetAiThinkingBudgetPayload,
+            SetAiThinkingPayload, StartAiChatPayload,
         },
         harness::{
             session::{SessionBeginRequest, SessionRegistry},
             validate_question, QUESTION_LIMIT,
         },
-        AiService, BaseUrlUpdate, ChatModelUpdate, ContextWindowUpdate, EnabledUpdate,
-        ThinkingUpdate,
+        AiService, BaseUrlUpdate, ChatModelUpdate, EnabledUpdate, ThinkingBudgetUpdate,
+        ThinkingUpdate, TokenCountUpdate,
     },
     events::AI_CONFIG,
     ipc::{AppServices, CommandPayload},
     storage::{
         Account, AccountAiConfigRepository, AccountRepository, EmbeddingModelSpec, Storage,
-        DEFAULT_CONTEXT_WINDOW_TOKENS, MAX_CONTEXT_WINDOW_TOKENS, MIN_CONTEXT_WINDOW_TOKENS,
+        ThinkingLevel, DEFAULT_CONTEXT_WINDOW_TOKENS, HIGH_THINKING_BUDGET_TOKENS,
+        LOW_THINKING_BUDGET_TOKENS, MAX_CONTEXT_WINDOW_TOKENS, MAX_THINKING_BUDGET_TOKENS,
+        MEDIUM_THINKING_BUDGET_TOKENS, MIN_CONTEXT_WINDOW_TOKENS, MIN_THINKING_BUDGET_TOKENS,
+        XHIGH_THINKING_BUDGET_TOKENS,
     },
 };
 use tauri::{Listener, Manager};
@@ -111,7 +114,7 @@ fn v12_migration_preserves_populated_configs_and_applies_defaults_with_valid_for
     assert_eq!(config_a.chat_model.as_deref(), Some("qwen3"));
     assert_eq!(config_a.embedding_model.as_deref(), Some("nomic-embed"));
     assert_eq!(config_a.embedding_dimensions, Some(768));
-    assert!(!config_a.thinking_enabled);
+    assert_eq!(config_a.thinking_level, ThinkingLevel::None);
     assert_eq!(config_a.context_window_tokens, DEFAULT_CONTEXT_WINDOW_TOKENS);
 
     assert!(AccountAiConfigRepository::get(&connection, "account-b")
@@ -136,23 +139,57 @@ async fn assistant_settings_default_when_unconfigured_and_round_trip_through_com
         .await
         .unwrap();
     assert_eq!(initial.len(), 1);
-    assert!(!initial[0].thinking_enabled);
+    assert_eq!(initial[0].thinking_level, ThinkingLevel::None);
+    assert_eq!(initial[0].thinking_budget_tokens, None);
     assert_eq!(
         initial[0].context_window_tokens,
         DEFAULT_CONTEXT_WINDOW_TOKENS
     );
     let initial_json = serde_json::to_value(&initial[0]).unwrap();
-    assert_eq!(initial_json["thinkingEnabled"], false);
+    assert_eq!(initial_json["thinkingLevel"], "none");
+    assert!(initial_json["thinkingBudgetTokens"].is_null());
     assert_eq!(
         initial_json["contextWindowTokens"],
         DEFAULT_CONTEXT_WINDOW_TOKENS
     );
 
+    save_every_assistant_setting(app).await;
+
+    let updated = commands::read_ai_configs(AppServices::new(app.handle()))
+        .await
+        .unwrap();
+    assert_eq!(updated[0].thinking_level, ThinkingLevel::High);
+    assert_eq!(updated[0].thinking_budget_tokens, Some(12_000));
+    assert_eq!(updated[0].context_window_tokens, 65_536);
+
+    let stored = harness.service.config_for("account").await.unwrap();
+    assert_eq!(stored.thinking_level, ThinkingLevel::High);
+    assert_eq!(stored.thinking_budget_tokens, Some(12_000));
+    assert_eq!(stored.context_window_tokens, 65_536);
+
+    let events = announced.lock().unwrap().clone();
+    assert_eq!(events.len(), 3);
+    for payload in events {
+        let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed["accountId"], "account");
+    }
+}
+
+async fn save_every_assistant_setting(app: &tauri::App<tauri::test::MockRuntime>) {
     commands::set_ai_thinking(
         AppServices::new(app.handle()),
         CommandPayload(SetAiThinkingPayload {
             account_id: "account".into(),
-            enabled: true,
+            level: ThinkingLevel::High,
+        }),
+    )
+    .await
+    .unwrap();
+    commands::set_ai_thinking_budget(
+        AppServices::new(app.handle()),
+        CommandPayload(SetAiThinkingBudgetPayload {
+            account_id: "account".into(),
+            tokens: Some(12_000),
         }),
     )
     .await
@@ -166,23 +203,6 @@ async fn assistant_settings_default_when_unconfigured_and_round_trip_through_com
     )
     .await
     .unwrap();
-
-    let updated = commands::read_ai_configs(AppServices::new(app.handle()))
-        .await
-        .unwrap();
-    assert!(updated[0].thinking_enabled);
-    assert_eq!(updated[0].context_window_tokens, 65_536);
-
-    let stored = harness.service.config_for("account").await.unwrap();
-    assert!(stored.thinking_enabled);
-    assert_eq!(stored.context_window_tokens, 65_536);
-
-    let events = announced.lock().unwrap().clone();
-    assert_eq!(events.len(), 2);
-    for payload in events {
-        let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
-        assert_eq!(parsed["accountId"], "account");
-    }
 }
 
 #[tokio::test]
@@ -232,23 +252,257 @@ async fn assert_valid_context_window_bounds(harness: &SettingsHarness) {
             app.handle(),
             ThinkingUpdate {
                 account_id: "account".into(),
-                enabled: false,
+                level: ThinkingLevel::Low,
             },
         )
         .await
         .unwrap();
-    assert!(!harness.service.config_for("account").await.unwrap().thinking_enabled);
+    assert_eq!(
+        harness
+            .service
+            .config_for("account")
+            .await
+            .unwrap()
+            .thinking_level,
+        ThinkingLevel::Low
+    );
     assert!(harness
         .service
         .set_context_window(
             app.handle(),
-            ContextWindowUpdate {
+            TokenCountUpdate {
                 account_id: "account".into(),
                 tokens: 1_000,
             },
         )
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn thinking_budget_validation_accepts_bounds_and_rejects_out_of_range_values() {
+    let harness = build_harness();
+    let app = &harness.app;
+
+    for invalid_tokens in [
+        -1,
+        0,
+        MIN_THINKING_BUDGET_TOKENS - 1,
+        MAX_THINKING_BUDGET_TOKENS + 1,
+    ] {
+        let error = commands::set_ai_thinking_budget(
+            AppServices::new(app.handle()),
+            CommandPayload(SetAiThinkingBudgetPayload {
+                account_id: "account".into(),
+                tokens: Some(invalid_tokens),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "Thinking budget must be between {MIN_THINKING_BUDGET_TOKENS} and {MAX_THINKING_BUDGET_TOKENS} tokens"
+            )
+        );
+    }
+    for valid_tokens in [MIN_THINKING_BUDGET_TOKENS, MAX_THINKING_BUDGET_TOKENS] {
+        harness
+            .service
+            .set_thinking_budget(
+                app.handle(),
+                ThinkingBudgetUpdate {
+                    account_id: "account".into(),
+                    tokens: Some(valid_tokens),
+                },
+            )
+            .await
+            .unwrap();
+        let stored = harness.service.config_for("account").await.unwrap();
+        assert_eq!(stored.thinking_budget_tokens, Some(valid_tokens));
+    }
+    commands::set_ai_thinking_budget(
+        AppServices::new(app.handle()),
+        CommandPayload(SetAiThinkingBudgetPayload {
+            account_id: "account".into(),
+            tokens: None,
+        }),
+    )
+    .await
+    .unwrap();
+    let cleared = harness.service.config_for("account").await.unwrap();
+    assert_eq!(cleared.thinking_budget_tokens, None);
+}
+
+#[test]
+fn each_thinking_level_brings_its_own_budget_unless_an_override_replaces_it() {
+    let expected_defaults = [
+        (ThinkingLevel::None, 0),
+        (ThinkingLevel::Low, LOW_THINKING_BUDGET_TOKENS),
+        (ThinkingLevel::Medium, MEDIUM_THINKING_BUDGET_TOKENS),
+        (ThinkingLevel::High, HIGH_THINKING_BUDGET_TOKENS),
+        (ThinkingLevel::Xhigh, XHIGH_THINKING_BUDGET_TOKENS),
+    ];
+    for (level, expected_budget) in expected_defaults {
+        assert_eq!(level.default_budget_tokens(), expected_budget);
+        assert_eq!(level.budget_tokens(None), expected_budget);
+    }
+    assert_eq!(ThinkingLevel::Low.budget_tokens(Some(5_000)), 5_000);
+    assert_eq!(ThinkingLevel::Xhigh.budget_tokens(Some(5_000)), 5_000);
+    assert_eq!(ThinkingLevel::None.budget_tokens(Some(5_000)), 0);
+}
+
+#[test]
+fn only_extra_high_falls_back_to_a_more_widely_supported_level() {
+    assert_eq!(ThinkingLevel::Xhigh.widely_supported(), ThinkingLevel::High);
+    for level in [
+        ThinkingLevel::None,
+        ThinkingLevel::Low,
+        ThinkingLevel::Medium,
+        ThinkingLevel::High,
+    ] {
+        assert_eq!(level.widely_supported(), level);
+    }
+}
+
+#[test]
+fn every_thinking_level_round_trips_through_its_stored_column_and_ipc_name() {
+    let harness = build_harness();
+    let connection = harness.storage.connection().unwrap();
+    for level in ThinkingLevel::ALL {
+        AccountAiConfigRepository::set_thinking_level(&connection, "account", level).unwrap();
+        let stored = AccountAiConfigRepository::get(&connection, "account")
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.thinking_level, level);
+        assert_eq!(serde_json::to_value(level).unwrap(), level.as_str());
+        assert_eq!(ThinkingLevel::from_stored(level.as_str()), Some(level));
+    }
+    assert_eq!(ThinkingLevel::from_stored("extreme"), None);
+    let rejected = connection.execute(
+        "UPDATE account_ai_config SET thinking_level='extreme' WHERE account_id='account'",
+        [],
+    );
+    assert!(rejected.is_err());
+}
+
+#[test]
+fn v14_migration_maps_thinking_switch_to_levels_and_defaults_the_budget_with_valid_foreign_keys() {
+    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection.pragma_update(None, "foreign_keys", "ON").unwrap();
+    pre_v12_migrations::migrations::runner()
+        .set_target(refinery::Target::Version(13))
+        .run(&mut connection)
+        .unwrap();
+
+    AccountRepository::upsert(&connection, &make_account("thinking-on", "on@example.com")).unwrap();
+    AccountRepository::upsert(&connection, &make_account("thinking-off", "off@example.com"))
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO account_ai_config (account_id,enabled,chat_model,thinking_enabled,context_window_tokens) VALUES ('thinking-on',1,'qwen3',1,65536),('thinking-off',1,'qwen3',0,32768)",
+            [],
+        )
+        .unwrap();
+
+    pre_v12_migrations::migrations::runner()
+        .run(&mut connection)
+        .unwrap();
+
+    let fk_violations: i64 = connection
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(fk_violations, 0);
+
+    let thinking_on = AccountAiConfigRepository::get(&connection, "thinking-on")
+        .unwrap()
+        .unwrap();
+    assert_eq!(thinking_on.thinking_level, ThinkingLevel::Medium);
+    assert_eq!(thinking_on.thinking_budget_tokens, None);
+    assert_eq!(thinking_on.context_window_tokens, 65_536);
+    assert_eq!(thinking_on.chat_model.as_deref(), Some("qwen3"));
+
+    let thinking_off = AccountAiConfigRepository::get(&connection, "thinking-off")
+        .unwrap()
+        .unwrap();
+    assert_eq!(thinking_off.thinking_level, ThinkingLevel::None);
+    assert_eq!(thinking_off.thinking_budget_tokens, None);
+
+    let has_removed_column: bool = connection
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('account_ai_config') WHERE name='thinking_enabled')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!has_removed_column);
+}
+
+#[test]
+fn v15_migration_clears_the_old_default_budget_keeps_typed_budgets_and_accepts_extra_high() {
+    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection.pragma_update(None, "foreign_keys", "ON").unwrap();
+    pre_v12_migrations::migrations::runner()
+        .set_target(refinery::Target::Version(14))
+        .run(&mut connection)
+        .unwrap();
+
+    AccountRepository::upsert(&connection, &make_account("old-default", "old@example.com"))
+        .unwrap();
+    AccountRepository::upsert(&connection, &make_account("typed", "typed@example.com")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO account_ai_config (account_id,enabled,base_url,embedding_base_url,chat_model,embedding_model,embedding_dimensions,index_paused,context_window_tokens,thinking_level,thinking_budget_tokens) VALUES ('old-default',1,'http://a/v1/','http://e/v1/','qwen3','bge',1024,1,65536,'high',4096),('typed',0,NULL,NULL,NULL,NULL,NULL,0,32768,'low',12000)",
+            [],
+        )
+        .unwrap();
+
+    pre_v12_migrations::migrations::runner()
+        .run(&mut connection)
+        .unwrap();
+
+    let fk_violations: i64 = connection
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(fk_violations, 0);
+
+    let old_default = AccountAiConfigRepository::get(&connection, "old-default")
+        .unwrap()
+        .unwrap();
+    assert_eq!(old_default.thinking_budget_tokens, None);
+    assert_eq!(old_default.thinking_level, ThinkingLevel::High);
+    assert!(old_default.enabled);
+    assert!(old_default.index_paused);
+    assert_eq!(old_default.base_url.as_deref(), Some("http://a/v1/"));
+    assert_eq!(old_default.embedding_base_url.as_deref(), Some("http://e/v1/"));
+    assert_eq!(old_default.chat_model.as_deref(), Some("qwen3"));
+    assert_eq!(old_default.embedding_model.as_deref(), Some("bge"));
+    assert_eq!(old_default.embedding_dimensions, Some(1024));
+    assert_eq!(old_default.context_window_tokens, 65_536);
+
+    let typed = AccountAiConfigRepository::get(&connection, "typed")
+        .unwrap()
+        .unwrap();
+    assert_eq!(typed.thinking_budget_tokens, Some(12_000));
+    assert_eq!(typed.thinking_level, ThinkingLevel::Low);
+
+    AccountAiConfigRepository::set_thinking_level(&connection, "typed", ThinkingLevel::Xhigh)
+        .unwrap();
+    let extra_high = AccountAiConfigRepository::get(&connection, "typed")
+        .unwrap()
+        .unwrap();
+    assert_eq!(extra_high.thinking_level, ThinkingLevel::Xhigh);
+
+    connection
+        .execute("DELETE FROM accounts WHERE id='typed'", [])
+        .unwrap();
+    assert!(AccountAiConfigRepository::get(&connection, "typed")
+        .unwrap()
+        .is_none());
 }
 
 async fn configure_minimal_chat_settings(harness: &SettingsHarness) {

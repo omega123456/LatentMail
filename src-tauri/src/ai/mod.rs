@@ -10,8 +10,9 @@ pub mod tools;
 pub use endpoint::AiEndpoint;
 
 use crate::storage::{
-    AccountAiConfigRepository, AccountRepository, Storage, DEFAULT_CONTEXT_WINDOW_TOKENS,
-    MAX_CONTEXT_WINDOW_TOKENS, MIN_CONTEXT_WINDOW_TOKENS,
+    AccountAiConfigRepository, AccountRepository, Storage, ThinkingLevel,
+    DEFAULT_CONTEXT_WINDOW_TOKENS, MAX_CONTEXT_WINDOW_TOKENS, MAX_THINKING_BUDGET_TOKENS,
+    MIN_CONTEXT_WINDOW_TOKENS, MIN_THINKING_BUDGET_TOKENS,
 };
 use serde::Serialize;
 use std::{
@@ -129,13 +130,55 @@ pub struct SelectEmbeddingRequest {
 
 pub struct ThinkingUpdate {
     pub account_id: String,
-    pub enabled: bool,
+    pub level: ThinkingLevel,
 }
 
-pub struct ContextWindowUpdate {
+pub struct TokenCountUpdate {
     pub account_id: String,
     pub tokens: i64,
 }
+
+pub struct ThinkingBudgetUpdate {
+    pub account_id: String,
+    pub tokens: Option<i64>,
+}
+
+struct TokenCountRange {
+    setting: &'static str,
+    min: i64,
+    max: i64,
+}
+
+impl TokenCountRange {
+    fn check(&self, tokens: i64) -> Result<(), String> {
+        if (self.min..=self.max).contains(&tokens) {
+            return Ok(());
+        }
+        Err(format!(
+            "{} must be between {} and {} tokens",
+            self.setting, self.min, self.max
+        ))
+    }
+
+    fn check_when_set(&self, tokens: Option<i64>) -> Result<(), String> {
+        let Some(tokens) = tokens else {
+            return Ok(());
+        };
+        self.check(tokens)
+    }
+}
+
+const CONTEXT_WINDOW_RANGE: TokenCountRange = TokenCountRange {
+    setting: "Context window",
+    min: MIN_CONTEXT_WINDOW_TOKENS,
+    max: MAX_CONTEXT_WINDOW_TOKENS,
+};
+
+const THINKING_BUDGET_RANGE: TokenCountRange = TokenCountRange {
+    setting: "Thinking budget",
+    min: MIN_THINKING_BUDGET_TOKENS,
+    max: MAX_THINKING_BUDGET_TOKENS,
+};
 
 #[derive(Clone)]
 pub struct AiService {
@@ -176,7 +219,8 @@ pub struct AiConfigDto {
     pub has_api_key: bool,
     pub has_embedding_api_key: bool,
     pub index_paused: bool,
-    pub thinking_enabled: bool,
+    pub thinking_level: ThinkingLevel,
+    pub thinking_budget_tokens: Option<i64>,
     pub context_window_tokens: i64,
 }
 
@@ -395,10 +439,27 @@ impl AiService {
         update: ThinkingUpdate,
     ) -> Result<(), String> {
         let id = update.account_id.clone();
-        let enabled = update.enabled;
+        let level = update.level;
         self.storage
             .run(move |connection| {
-                AccountAiConfigRepository::set_thinking_enabled(connection, &id, enabled)
+                AccountAiConfigRepository::set_thinking_level(connection, &id, level)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        emit_config_changed(app, &update.account_id)
+    }
+
+    pub async fn set_thinking_budget<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        update: ThinkingBudgetUpdate,
+    ) -> Result<(), String> {
+        THINKING_BUDGET_RANGE.check_when_set(update.tokens)?;
+        let id = update.account_id.clone();
+        let tokens = update.tokens;
+        self.storage
+            .run(move |connection| {
+                AccountAiConfigRepository::set_thinking_budget_tokens(connection, &id, tokens)
             })
             .await
             .map_err(|error| error.to_string())?;
@@ -408,13 +469,9 @@ impl AiService {
     pub async fn set_context_window<R: Runtime>(
         &self,
         app: &AppHandle<R>,
-        update: ContextWindowUpdate,
+        update: TokenCountUpdate,
     ) -> Result<(), String> {
-        if !(MIN_CONTEXT_WINDOW_TOKENS..=MAX_CONTEXT_WINDOW_TOKENS).contains(&update.tokens) {
-            return Err(format!(
-                "Context window must be between {MIN_CONTEXT_WINDOW_TOKENS} and {MAX_CONTEXT_WINDOW_TOKENS} tokens"
-            ));
-        }
+        CONTEXT_WINDOW_RANGE.check(update.tokens)?;
         let id = update.account_id.clone();
         let tokens = update.tokens;
         self.storage
@@ -619,7 +676,8 @@ fn build_config_dto(
         embedding_model: config.and_then(|value| value.embedding_model.clone()),
         embedding_dimensions: config.and_then(|value| value.embedding_dimensions),
         index_paused: config.is_some_and(|value| value.index_paused),
-        thinking_enabled: config.is_some_and(|value| value.thinking_enabled),
+        thinking_level: config.map_or(ThinkingLevel::None, |value| value.thinking_level),
+        thinking_budget_tokens: config.and_then(|value| value.thinking_budget_tokens),
         context_window_tokens: config
             .map_or(DEFAULT_CONTEXT_WINDOW_TOKENS, |value| {
                 value.context_window_tokens

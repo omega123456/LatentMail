@@ -1,35 +1,59 @@
 import { useState } from 'react';
-import { Select, type SelectOption } from '@/components/shared/Select';
+import { Select } from '@/components/shared/Select';
+import { THINKING_LEVEL_OPTIONS } from '@/lib/ai/thinking-level';
 import { errorMessageOr } from '@/lib/format/strings';
 import { invoke } from '@/lib/ipc/commands';
-import { SettingsDivider, SettingSwitch } from './primitives';
+import type { ThinkingLevel } from '@/lib/types/ipc';
+import { SettingsDivider } from './primitives';
 import { SettingRow } from './SettingRow';
+import { SettingSaveField } from './SettingSaveField';
 import { SettingsSubsection } from './SettingsSection';
 import { settingsTriggerClass } from './styles';
 
-const TOKENS_16K = 16_384;
-const TOKENS_32K = 32_768;
-const TOKENS_64K = 65_536;
-const TOKENS_128K = 131_072;
-const TOKENS_256K = 262_144;
+const WHOLE_NUMBER_PATTERN = /^\d+$/;
+const NOT_A_TOKEN_COUNT = 'Enter a whole number of tokens.';
+const LEVEL_DEFAULT_PLACEHOLDER = 'Level default';
 
-const CONTEXT_WINDOW_PRESETS: readonly { tokens: number; label: string }[] = [
-  { tokens: TOKENS_16K, label: '16K tokens' },
-  { tokens: TOKENS_32K, label: '32K tokens' },
-  { tokens: TOKENS_64K, label: '64K tokens' },
-  { tokens: TOKENS_128K, label: '128K tokens' },
-  { tokens: TOKENS_256K, label: '256K tokens' },
-];
+type TokenCountDraft<Tokens> = { valid: true; tokens: Tokens } | { valid: false };
 
-export function contextWindowOptionsFor(currentTokens: number): SelectOption<string>[] {
-  const hasPreset = CONTEXT_WINDOW_PRESETS.some((preset) => preset.tokens === currentTokens);
-  const entries = hasPreset
-    ? [...CONTEXT_WINDOW_PRESETS]
-    : [
-        ...CONTEXT_WINDOW_PRESETS,
-        { tokens: currentTokens, label: `${currentTokens.toLocaleString()} tokens` },
-      ].sort((first, second) => first.tokens - second.tokens);
-  return entries.map((entry) => ({ value: String(entry.tokens), label: entry.label }));
+const INVALID_DRAFT = { valid: false } as const;
+
+function parseTokenCount(draft: string): TokenCountDraft<number> {
+  const trimmed = draft.trim();
+  if (!WHOLE_NUMBER_PATTERN.test(trimmed)) return INVALID_DRAFT;
+  return { valid: true, tokens: Number(trimmed) };
+}
+
+function parseOptionalTokenCount(draft: string): TokenCountDraft<number | null> {
+  if (draft.trim() === '') return { valid: true, tokens: null };
+  return parseTokenCount(draft);
+}
+
+function draftOf(tokens: number | null): string {
+  if (tokens === null) return '';
+  return String(tokens);
+}
+
+function useSettingSave({
+  failureMessage,
+  onChanged,
+}: {
+  failureMessage: string;
+  onChanged: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (write: () => Promise<void>) => {
+    try {
+      await write();
+      setError(null);
+      onChanged();
+    } catch (reason) {
+      setError(errorMessageOr(reason, failureMessage));
+    }
+  };
+
+  return { error: error, setError: setError, save: save };
 }
 
 function RowError({ message }: { message: string | null }) {
@@ -44,82 +68,143 @@ function RowError({ message }: { message: string | null }) {
   );
 }
 
-function useAssistantSettingSaves(accountId: string, onChanged: () => void) {
-  const [thinkingError, setThinkingError] = useState<string | null>(null);
-  const [contextWindowError, setContextWindowError] = useState<string | null>(null);
+function ThinkingLevelRow({
+  accountId,
+  accountEmail,
+  thinkingLevel,
+  onChanged,
+}: {
+  accountId: string;
+  accountEmail: string;
+  thinkingLevel: ThinkingLevel;
+  onChanged: () => void;
+}) {
+  const setting = useSettingSave({
+    failureMessage: "Couldn't save Thinking setting.",
+    onChanged: onChanged,
+  });
 
-  const saveThinking = async (enabled: boolean) => {
-    try {
-      await invoke('set_ai_thinking', { accountId: accountId, enabled: enabled });
-      setThinkingError(null);
-      onChanged();
-    } catch (reason) {
-      setThinkingError(errorMessageOr(reason, "Couldn't save Thinking setting."));
+  const saveLevel = (level: ThinkingLevel) =>
+    setting.save(() => invoke('set_ai_thinking', { accountId: accountId, level: level }));
+
+  return (
+    <div>
+      <SettingRow
+        label="Thinking"
+        description="How much the model thinks before it answers. Its thinking streams into the chat. Higher is slower. Some models ignore this."
+      >
+        <Select
+          ariaLabel={`Thinking for ${accountEmail}`}
+          value={thinkingLevel}
+          onChange={(level) => void saveLevel(level)}
+          options={THINKING_LEVEL_OPTIONS}
+          className={settingsTriggerClass}
+        />
+      </SettingRow>
+      <RowError message={setting.error} />
+    </div>
+  );
+}
+
+function TokenCountRow<Tokens extends number | null>({
+  label,
+  description,
+  fieldLabel,
+  tokens,
+  placeholder,
+  parseDraft,
+  failureMessage,
+  saveTokens,
+  onChanged,
+}: {
+  label: string;
+  description: string;
+  fieldLabel: string;
+  tokens: Tokens;
+  placeholder?: string;
+  parseDraft: (draft: string) => TokenCountDraft<Tokens>;
+  failureMessage: string;
+  saveTokens: (tokens: Tokens) => Promise<void>;
+  onChanged: () => void;
+}) {
+  const [draft, setDraft] = useState(draftOf(tokens));
+  const setting = useSettingSave({ failureMessage: failureMessage, onChanged: onChanged });
+
+  const save = () => {
+    const parsed = parseDraft(draft);
+    if (!parsed.valid) {
+      setting.setError(NOT_A_TOKEN_COUNT);
+      return;
     }
+    void setting.save(() => saveTokens(parsed.tokens));
   };
 
-  const saveContextWindow = async (value: string) => {
-    try {
-      await invoke('set_ai_context_window', { accountId: accountId, tokens: Number(value) });
-      setContextWindowError(null);
-      onChanged();
-    } catch (reason) {
-      setContextWindowError(errorMessageOr(reason, "Couldn't save context window."));
-    }
-  };
-
-  return { thinkingError, contextWindowError, saveThinking, saveContextWindow };
+  return (
+    <SettingRow label={label} description={description}>
+      <SettingSaveField
+        label={fieldLabel}
+        draft={draft}
+        error={setting.error}
+        inputMode="numeric"
+        placeholder={placeholder}
+        onChange={setDraft}
+        onSave={save}
+      />
+    </SettingRow>
+  );
 }
 
 export function AiAssistantSection({
   accountId,
   accountEmail,
-  thinkingEnabled,
+  thinkingLevel,
+  thinkingBudgetTokens,
   contextWindowTokens,
   onChanged,
 }: {
   accountId: string;
   accountEmail: string;
-  thinkingEnabled: boolean;
+  thinkingLevel: ThinkingLevel;
+  thinkingBudgetTokens: number | null;
   contextWindowTokens: number;
   onChanged: () => void;
 }) {
-  const { thinkingError, contextWindowError, saveThinking, saveContextWindow } =
-    useAssistantSettingSaves(accountId, onChanged);
-  const options = contextWindowOptionsFor(contextWindowTokens);
-
   return (
     <SettingsSubsection title="Assistant" description="How the assistant works for this account.">
       <div className="flex flex-col">
-        <div>
-          <SettingRow
-            label="Thinking"
-            description="Let the model think before it answers and stream its thinking into the chat. Slower. Some models don't return it."
-          >
-            <SettingSwitch
-              checked={thinkingEnabled}
-              onChange={(enabled) => void saveThinking(enabled)}
-              label={`Thinking for ${accountEmail}`}
-            />
-          </SettingRow>
-          <RowError message={thinkingError} />
-        </div>
+        <ThinkingLevelRow
+          accountId={accountId}
+          accountEmail={accountEmail}
+          thinkingLevel={thinkingLevel}
+          onChanged={onChanged}
+        />
         <SettingsDivider />
-        <div>
-          <SettingRow
-            label="Context window"
-            description="How much of the conversation and fetched mail the assistant keeps in view. Match your model's loaded context length. Applies to the next question."
-          >
-            <Select
-              ariaLabel={`Context window for ${accountEmail}`}
-              value={String(contextWindowTokens)}
-              onChange={(value) => void saveContextWindow(value)}
-              options={options}
-              className={settingsTriggerClass}
-            />
-          </SettingRow>
-          <RowError message={contextWindowError} />
-        </div>
+        <TokenCountRow
+          label="Thinking budget"
+          description="Leave empty and each level uses its own budget, larger at higher levels. A number here replaces it at every level and can cut thinking short on some models. Never more than a quarter of the context window."
+          fieldLabel={`Thinking budget for ${accountEmail}`}
+          tokens={thinkingBudgetTokens}
+          placeholder={LEVEL_DEFAULT_PLACEHOLDER}
+          parseDraft={parseOptionalTokenCount}
+          failureMessage="Couldn't save thinking budget."
+          saveTokens={(tokens) =>
+            invoke('set_ai_thinking_budget', { accountId: accountId, tokens: tokens })
+          }
+          onChanged={onChanged}
+        />
+        <SettingsDivider />
+        <TokenCountRow
+          label="Context window"
+          description="Tokens of conversation and fetched mail the assistant keeps in view. Match your model's loaded context length. Applies to the next question."
+          fieldLabel={`Context window for ${accountEmail}`}
+          tokens={contextWindowTokens}
+          parseDraft={parseTokenCount}
+          failureMessage="Couldn't save context window."
+          saveTokens={(tokens) =>
+            invoke('set_ai_context_window', { accountId: accountId, tokens: tokens })
+          }
+          onChanged={onChanged}
+        />
       </div>
     </SettingsSubsection>
   );

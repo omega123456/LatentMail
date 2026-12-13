@@ -3,14 +3,13 @@ pub mod stream;
 pub mod tool_call_text;
 mod transport;
 
-pub use reasoning::{reasoning_off_fields, strip_think_blocks, SplitDelta, ThinkFilter};
-pub use stream::{RoundDelta, RoundOutput, RoundRequest, ThinkingMode, ToolCall, ToolDefinition};
+pub use reasoning::{
+    reasoning_off_fields, reasoning_on_fields, strip_think_blocks, SplitDelta, ThinkFilter,
+};
+pub use stream::{RoundDelta, RoundOutput, RoundRequest, Thinking, ToolCall, ToolDefinition};
 pub use tool_call_text::ToolCallTextFilter;
 
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc,
-};
+use std::sync::Arc;
 
 use async_openai::{config::OpenAIConfig, error::OpenAIError, Client};
 use serde::{Deserialize, Serialize};
@@ -18,7 +17,10 @@ use serde_json::{json, Map, Value};
 use thiserror::Error;
 use url::Url;
 
-use self::{reasoning::LAST_REASONING_TIER, transport::StatusPreservingTransport};
+use self::{
+    reasoning::{ReasoningLadder, ReasoningLadders},
+    transport::StatusPreservingTransport,
+};
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum ProviderError {
@@ -61,7 +63,7 @@ pub(super) const LENGTH_FINISH_REASON: &str = "length";
 #[derive(Clone)]
 pub struct Provider {
     pub(super) client: Client<OpenAIConfig>,
-    reasoning_tier: Arc<AtomicUsize>,
+    reasoning: Arc<ReasoningLadders>,
 }
 
 pub struct ChatCompletionRequest<'a> {
@@ -78,7 +80,7 @@ pub(super) struct SendRequest<'a> {
     pub(super) max_tokens: i64,
     pub(super) response_format: Option<Value>,
     pub(super) tools: Option<Value>,
-    pub(super) thinking: ThinkingMode,
+    pub(super) thinking: Thinking,
 }
 
 impl Provider {
@@ -96,7 +98,7 @@ impl Provider {
                     authorized: authorized,
                 },
             ),
-            reasoning_tier: Arc::new(AtomicUsize::new(0)),
+            reasoning: Arc::default(),
         })
     }
 
@@ -148,7 +150,7 @@ impl Provider {
                     max_tokens: request.max_tokens.unwrap_or(MAX_TOKENS),
                     response_format: request.response_format,
                     tools: None,
-                    thinking: ThinkingMode::Off,
+                    thinking: Thinking::OFF,
                 },
                 |body| async move { self.client.chat().create_byot(body).await },
             )
@@ -181,33 +183,32 @@ impl Provider {
         Fut: std::future::Future<Output = Result<Output, OpenAIError>>,
     {
         let sent_tools = request.tools.is_some();
-        if request.thinking == ThinkingMode::On {
-            return call(chat_body(&request, None))
-                .await
-                .map_err(|error| provider_error(error, sent_tools));
-        }
-        let mut tier = self.reasoning_tier.load(Ordering::SeqCst);
-        let mut attempt = call(chat_body(&request, Some(tier))).await;
-        while should_step_down(&attempt, tier) {
-            self.reasoning_tier.store(tier + 1, Ordering::SeqCst);
-            tier = self.reasoning_tier.load(Ordering::SeqCst);
-            attempt = call(chat_body(&request, Some(tier))).await;
+        let ladder = self.reasoning.for_thinking(request.thinking);
+        let mut tier = ladder.current_tier();
+        let mut attempt = call(chat_body(&request, ladder.fields(request.thinking, tier))).await;
+        while should_step_down(&attempt, ladder, tier) {
+            tier = ladder.step_down_from(request.thinking, tier);
+            attempt = call(chat_body(&request, ladder.fields(request.thinking, tier))).await;
         }
         attempt.map_err(|error| provider_error(error, sent_tools))
     }
 }
 
-fn should_step_down<Output>(attempt: &Result<Output, OpenAIError>, tier: usize) -> bool {
+fn should_step_down<Output>(
+    attempt: &Result<Output, OpenAIError>,
+    ladder: &ReasoningLadder,
+    tier: usize,
+) -> bool {
     let Err(error) = attempt else {
         return false;
     };
     if !is_bad_request(error) || is_context_exceeded_400(error) {
         return false;
     }
-    tier < LAST_REASONING_TIER
+    ladder.has_tier_below(tier)
 }
 
-fn chat_body(request: &SendRequest<'_>, reasoning_tier: Option<usize>) -> Value {
+fn chat_body(request: &SendRequest<'_>, reasoning_fields: Map<String, Value>) -> Value {
     let mut body = Map::new();
     body.insert("model".to_owned(), Value::String(request.model.to_owned()));
     body.insert("messages".to_owned(), request.messages.clone());
@@ -221,9 +222,7 @@ fn chat_body(request: &SendRequest<'_>, reasoning_tier: Option<usize>) -> Value 
     if let Some(tools) = request.tools.clone() {
         body.insert("tools".to_owned(), tools);
     }
-    if let Some(tier) = reasoning_tier {
-        body.extend(reasoning_off_fields(tier));
-    }
+    body.extend(reasoning_fields);
     Value::Object(body)
 }
 

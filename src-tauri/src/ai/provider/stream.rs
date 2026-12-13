@@ -8,6 +8,8 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::storage::ThinkingLevel;
+
 use super::{
     empty_answer, provider_error,
     reasoning::ThinkFilter,
@@ -16,9 +18,27 @@ use super::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ThinkingMode {
-    Off,
-    On,
+pub struct Thinking {
+    pub level: ThinkingLevel,
+    pub budget_tokens: usize,
+}
+
+impl Thinking {
+    pub const OFF: Self = Self {
+        level: ThinkingLevel::None,
+        budget_tokens: 0,
+    };
+
+    pub fn is_on(self) -> bool {
+        self.level.is_on()
+    }
+
+    pub fn widely_supported(self) -> Self {
+        Self {
+            level: self.level.widely_supported(),
+            budget_tokens: self.budget_tokens,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +73,7 @@ pub struct RoundRequest<'a> {
     pub messages: Value,
     pub tools: Option<&'a [ToolDefinition]>,
     pub max_tokens: i64,
-    pub thinking: ThinkingMode,
+    pub thinking: Thinking,
     pub cancel: &'a AtomicBool,
 }
 
@@ -226,7 +246,7 @@ fn value_to_arguments(value: Value) -> String {
 }
 
 struct RoundStreamProgress {
-    thinking_mode: ThinkingMode,
+    thinking: Thinking,
     think: ThinkFilter,
     tool_text: ToolCallTextFilter,
     tool_calls: ToolCallAccumulator,
@@ -237,9 +257,9 @@ struct RoundStreamProgress {
 }
 
 impl RoundStreamProgress {
-    fn new(thinking_mode: ThinkingMode) -> Self {
+    fn new(thinking: Thinking) -> Self {
         Self {
-            thinking_mode: thinking_mode,
+            thinking: thinking,
             think: ThinkFilter::default(),
             tool_text: ToolCallTextFilter::default(),
             tool_calls: ToolCallAccumulator::default(),
@@ -326,7 +346,7 @@ impl RoundStreamProgress {
 
     fn emit_thinking(&mut self, text: &str, on_delta: &mut (dyn FnMut(RoundDelta<'_>) + Send)) {
         self.reasoned = true;
-        if self.thinking_mode == ThinkingMode::On {
+        if self.thinking.is_on() {
             on_delta(RoundDelta::Thinking(text));
         }
     }

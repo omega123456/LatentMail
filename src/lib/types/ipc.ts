@@ -5,6 +5,7 @@ import type {
   AiEndpoint,
   AiIndexStatus,
   AiModel,
+  ThinkingLevel,
 } from './ipc/account-ai';
 import type {
   CachedAttachmentDto,
@@ -93,7 +94,8 @@ export interface IpcCommandMap {
   list_ai_models: { args: { accountId: string; endpoint: AiEndpoint }; result: AiModel[] };
   select_ai_chat_model: { args: { accountId: string; model: string | null }; result: void };
   select_ai_embedding_model: { args: { accountId: string; model: string }; result: void };
-  set_ai_thinking: { args: { accountId: string; enabled: boolean }; result: void };
+  set_ai_thinking: { args: { accountId: string; level: ThinkingLevel }; result: void };
+  set_ai_thinking_budget: { args: { accountId: string; tokens: number | null }; result: void };
   set_ai_context_window: { args: { accountId: string; tokens: number }; result: void };
   read_ai_index_status: { args: Record<string, never>; result: AiIndexStatus[] };
   start_ai_index: { args: { accountId: string }; result: void };
@@ -105,7 +107,7 @@ export interface IpcCommandMap {
       sessionId: string;
       question: string;
       openThreadId: string | null;
-      thinkingOverride?: boolean;
+      thinkingOverride?: ThinkingLevel;
     };
     result: string;
   };

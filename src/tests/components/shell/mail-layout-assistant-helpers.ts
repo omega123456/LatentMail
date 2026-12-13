@@ -1,9 +1,9 @@
 import type { AiConfig, AiIndexStatus } from '@/lib/types/ipc';
 import { ipc } from '@/tests/ipc-mock';
 import { accountOne } from '@/tests/components/shell/app-shell-helpers';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '../../ai-config-defaults';
 
 const AVAILABLE_MODEL_COUNT = 4;
-const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
 
 const aiConfig: AiConfig = {
   accountId: 'account-1',
@@ -18,7 +18,8 @@ const aiConfig: AiConfig = {
   hasApiKey: true,
   hasEmbeddingApiKey: false,
   indexPaused: false,
-  thinkingEnabled: false,
+  thinkingLevel: 'none',
+  thinkingBudgetTokens: null,
   contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
 };
 

@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { invoke } from '@/lib/ipc/commands';
-import type { AiChatErrorKind, AiChatEvent, AiChatOutcome, AiChatSource } from '@/lib/types/ipc';
+import type {
+  AiChatErrorKind,
+  AiChatEvent,
+  AiChatOutcome,
+  AiChatSource,
+  ThinkingLevel,
+} from '@/lib/types/ipc';
 import { useSelectionStore } from './selection';
 import {
   toggleDisclosureOverride,
@@ -52,7 +58,7 @@ type AssistantFinishPayload = {
 };
 
 type AssistantState = AssistantData & {
-  setThinkingOverride: (enabled: boolean) => void;
+  setThinkingOverride: (level: ThinkingLevel | undefined) => void;
   setContextUsage: (event: Extract<AiChatEvent, { kind: 'contextUsage' }>) => void;
   setDraft: (draft: string) => void;
   setFollowBottom: (followBottom: boolean) => void;

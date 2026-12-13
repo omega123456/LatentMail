@@ -24,18 +24,18 @@ use latentmail_lib::{
             },
             HarnessConfig, StartRunInput, ROUND_LIMIT_PROMPT,
         },
-        provider::{Provider, ThinkingMode},
+        provider::{Provider, Thinking},
         tools::{
             parse_json_args, tool_schema, CanonicalInput, Tool, ToolContext, ToolDisplay,
             ToolFuture, ToolOutcome, ToolRegistry,
         },
-        AiService, BaseUrlUpdate, ChatModelUpdate, ContextWindowUpdate, EnabledUpdate,
-        ThinkingUpdate,
+        AiService, BaseUrlUpdate, ChatModelUpdate, EnabledUpdate, ThinkingUpdate,
+        TokenCountUpdate,
     },
     events::AI_CHAT_EVENT,
     storage::{
-        Account, AccountRepository, Message, MessageRepository, Storage, ThreadRepository,
-        MIN_CONTEXT_WINDOW_TOKENS,
+        Account, AccountRepository, Message, MessageRepository, Storage, ThinkingLevel,
+        ThreadRepository, MIN_CONTEXT_WINDOW_TOKENS,
     },
 };
 use schemars::JsonSchema;
@@ -269,7 +269,7 @@ pub(super) async fn configure_16k_account(
     service
         .set_context_window(
             app.handle(),
-            ContextWindowUpdate {
+            TokenCountUpdate {
                 account_id: "acc-1".into(),
                 tokens: MIN_CONTEXT_WINDOW_TOKENS,
             },
@@ -476,7 +476,7 @@ async fn earlier_questions_compaction_summarises_strips_unknown_refs_and_folds_e
             fixture.app.handle(),
             ThinkingUpdate {
                 account_id: "acc-1".into(),
-                enabled: true,
+                level: ThinkingLevel::Medium,
             },
         )
         .await
@@ -789,7 +789,7 @@ impl DirectCompaction {
             cancel_notify: Notify::new(),
             part_counter: AtomicUsize::new(0),
             references: ReferenceStore::new(),
-            budgets: ContextBudgets::derive(context_window, ThinkingMode::Off, 0),
+            budgets: ContextBudgets::derive(context_window, Thinking::OFF, 0),
         }
     }
 

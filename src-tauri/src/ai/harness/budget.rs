@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::ai::provider::{ThinkingMode, ToolDefinition};
+use crate::ai::provider::{Thinking, ToolDefinition};
 
 pub const CHARS_PER_TOKEN: f64 = 3.5;
 pub const WORDS_PER_TOKEN: f64 = 0.75;
@@ -12,9 +12,9 @@ pub const DEFAULT_ROUND_LIMIT: usize = 25;
 pub const DEFAULT_MAX_CALLS_PER_ROUND: usize = 5;
 pub const DEFAULT_PER_TOOL_TIMEOUT_SECONDS: i64 = 30;
 pub const DEFAULT_PDF_TIMEOUT_SECONDS: i64 = 15;
-pub const MAX_REPLY_RESERVE_TOKENS: usize = 16_384;
-pub const REPLY_RESERVE_DIVISOR_THINKING_OFF: usize = 8;
-pub const REPLY_RESERVE_DIVISOR_THINKING_ON: usize = 4;
+pub const MAX_ANSWER_RESERVE_TOKENS: usize = 16_384;
+pub const ANSWER_RESERVE_WINDOW_DIVISOR: usize = 8;
+pub const THINKING_RESERVE_WINDOW_DIVISOR: usize = 4;
 pub const SUMMARY_WINDOW_SHARE: f64 = 0.08;
 pub const SUMMARY_WORD_ROUNDING: usize = 50;
 pub const COMPACTION_MAX_TOKENS_HEADROOM: f64 = 1.25;
@@ -46,7 +46,7 @@ impl Default for HarnessLimits {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContextBudgets {
     pub context_window: usize,
-    pub thinking: ThinkingMode,
+    pub thinking: Thinking,
     pub reply_reserve: usize,
     pub compaction_trigger: usize,
     pub summary_word_limit: usize,
@@ -56,7 +56,8 @@ pub struct ContextBudgets {
 }
 
 impl ContextBudgets {
-    pub fn derive(context_window: usize, thinking: ThinkingMode, fixed_overhead: usize) -> Self {
+    pub fn derive(context_window: usize, requested: Thinking, fixed_overhead: usize) -> Self {
+        let thinking = effective_thinking(context_window, requested);
         let reply_reserve = reply_reserve_tokens(context_window, thinking);
         let compaction_trigger = compaction_trigger_tokens(context_window, thinking);
         let summary_word_limit = summary_word_budget(context_window);
@@ -87,12 +88,24 @@ pub fn estimate_tokens(text: &str) -> usize {
     ((text.chars().count() as f64) / CHARS_PER_TOKEN).ceil() as usize
 }
 
-pub fn reply_reserve_tokens(context_window: usize, thinking: ThinkingMode) -> usize {
-    let divisor = match thinking {
-        ThinkingMode::Off => REPLY_RESERVE_DIVISOR_THINKING_OFF,
-        ThinkingMode::On => REPLY_RESERVE_DIVISOR_THINKING_ON,
-    };
-    (context_window / divisor).min(MAX_REPLY_RESERVE_TOKENS)
+pub fn effective_thinking(context_window: usize, requested: Thinking) -> Thinking {
+    if !requested.is_on() {
+        return Thinking::OFF;
+    }
+    let thinking_ceiling = context_window / THINKING_RESERVE_WINDOW_DIVISOR;
+    Thinking {
+        level: requested.level,
+        budget_tokens: requested.budget_tokens.min(thinking_ceiling),
+    }
+}
+
+pub fn answer_reserve_tokens(context_window: usize) -> usize {
+    (context_window / ANSWER_RESERVE_WINDOW_DIVISOR).min(MAX_ANSWER_RESERVE_TOKENS)
+}
+
+pub fn reply_reserve_tokens(context_window: usize, requested: Thinking) -> usize {
+    let thinking = effective_thinking(context_window, requested);
+    answer_reserve_tokens(context_window) + thinking.budget_tokens
 }
 
 pub fn summary_word_budget(context_window: usize) -> usize {
@@ -131,7 +144,7 @@ pub fn fixed_overhead_tokens(
 
 pub fn per_tool_result_char_cap(
     context_window: usize,
-    thinking: ThinkingMode,
+    thinking: Thinking,
     fixed_overhead: usize,
 ) -> usize {
     let reserve = reply_reserve_tokens(context_window, thinking);
@@ -143,7 +156,7 @@ pub fn per_tool_result_char_cap(
     (per_result_tokens * CHARS_PER_TOKEN).floor() as usize
 }
 
-pub fn compaction_trigger_tokens(context_window: usize, thinking: ThinkingMode) -> usize {
+pub fn compaction_trigger_tokens(context_window: usize, thinking: Thinking) -> usize {
     context_window.saturating_sub(reply_reserve_tokens(context_window, thinking))
 }
 

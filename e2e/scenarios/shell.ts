@@ -234,6 +234,25 @@ export const shellScenarios: ScreenshotScenario[] = [
     },
   },
   {
+    name: 'ai assistant thinking menu',
+    run: async (page, theme) => {
+      await runAiChatScenario(page, playwrightAiChatQuestion, playwrightAiChatStream);
+      await expect(page.getByRole('button', { name: /Harbor Insurance/ })).toBeVisible();
+      await page.getByRole('button', { name: 'Thinking, Medium' }).click();
+      await page.getByRole('menuitemradio', { name: /^High/ }).click();
+      await page.getByRole('button', { name: 'Thinking, High' }).click();
+      await expect(
+        page.getByRole('menuitem', { name: 'Use account default (Medium)' }),
+      ).toBeVisible();
+      await screenshot(
+        page,
+        page.getByRole('region', { name: 'AI assistant' }),
+        'ai-assistant-thinking-menu',
+        theme,
+      );
+    },
+  },
+  {
     name: 'ai assistant agent steps',
     run: async (page, theme) => {
       await page.setViewportSize({ width: 1280, height: 1100 });

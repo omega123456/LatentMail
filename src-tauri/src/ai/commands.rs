@@ -7,9 +7,11 @@ use super::{
     harness::{self, session::SessionBeginRequest},
     index::{self, IndexContext, PauseUpdate},
     provider::ProviderModel,
-    AiConfigDto, AiEndpoint, ApiKeyUpdate, BaseUrlUpdate, ChatModelUpdate, ContextWindowUpdate,
-    EnabledUpdate, EndpointTarget, SelectEmbeddingRequest, ThinkingUpdate,
+    AiConfigDto, AiEndpoint, ApiKeyUpdate, BaseUrlUpdate, ChatModelUpdate, EnabledUpdate,
+    EndpointTarget, SelectEmbeddingRequest, ThinkingBudgetUpdate, ThinkingUpdate,
+    TokenCountUpdate,
 };
+use crate::storage::ThinkingLevel;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,7 +70,14 @@ pub struct SelectAiEmbeddingModelPayload {
 #[serde(rename_all = "camelCase")]
 pub struct SetAiThinkingPayload {
     pub account_id: String,
-    pub enabled: bool,
+    pub level: ThinkingLevel,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAiThinkingBudgetPayload {
+    pub account_id: String,
+    pub tokens: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -86,7 +95,7 @@ pub struct StartAiChatPayload {
     pub question: String,
     #[serde(default)]
     pub open_thread_id: Option<String>,
-    pub thinking_override: Option<bool>,
+    pub thinking_override: Option<ThinkingLevel>,
 }
 
 fn index_context<R: Runtime>(services: &AppServices<'_, R>) -> Result<IndexContext<R>, String> {
@@ -277,7 +286,24 @@ pub async fn set_ai_thinking<R: Runtime>(
             services.app(),
             ThinkingUpdate {
                 account_id: payload.account_id,
-                enabled: payload.enabled,
+                level: payload.level,
+            },
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn set_ai_thinking_budget<R: Runtime>(
+    services: AppServices<'_, R>,
+    CommandPayload(payload): CommandPayload<SetAiThinkingBudgetPayload>,
+) -> Result<(), String> {
+    services
+        .ai()?
+        .set_thinking_budget(
+            services.app(),
+            ThinkingBudgetUpdate {
+                account_id: payload.account_id,
+                tokens: payload.tokens,
             },
         )
         .await
@@ -292,7 +318,7 @@ pub async fn set_ai_context_window<R: Runtime>(
         .ai()?
         .set_context_window(
             services.app(),
-            ContextWindowUpdate {
+            TokenCountUpdate {
                 account_id: payload.account_id,
                 tokens: payload.tokens,
             },

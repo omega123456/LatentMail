@@ -11,6 +11,7 @@ import {
   resetStatusBarSyncStore,
   setStatus,
 } from '@/tests/components/statusbar/status-bar-helpers';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '../../ai-config-defaults';
 
 afterEach(() => resetStatusBarSyncStore());
 
@@ -154,8 +155,6 @@ it('selects the Queue settings section when the queue indicator is activated', a
   expect(useSettingsUiStore.getState().activeSection).toBe('queue');
 });
 
-const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
-
 it('shows the configured chat model and opens AI settings when activated', async () => {
   const user = userEvent.setup();
   useSettingsUiStore.setState({ activeSection: 'general' });
@@ -173,7 +172,8 @@ it('shows the configured chat model and opens AI settings when activated', async
       hasApiKey: true,
       hasEmbeddingApiKey: false,
       indexPaused: false,
-      thinkingEnabled: false,
+      thinkingLevel: 'none',
+      thinkingBudgetTokens: null,
       contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     },
   ]);

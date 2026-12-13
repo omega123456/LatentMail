@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from 'rea
 import { ArrowUp, Square } from 'lucide-react';
 import { AssistantChatControls } from './AssistantChatControls';
 import { TextArea } from '@/components/shared/TextArea';
+import type { ThinkingLevel } from '@/lib/types/ipc';
 import { isStreaming, QUESTION_LIMIT, useAssistantStore } from '@/stores/assistant';
 import { ICON_SIZE } from '@/components/shared/icon-size';
 
@@ -124,9 +125,9 @@ function handlePromptKeyDown(
 
 export function AssistantComposer({
   inputRef,
-  defaultThinking = false,
+  defaultThinking = 'none',
 }: {
-  defaultThinking?: boolean;
+  defaultThinking?: ThinkingLevel;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const fallbackRef = useRef<HTMLTextAreaElement>(null);

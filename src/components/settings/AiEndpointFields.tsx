@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { TextInput } from '@/components/shared/TextInput';
 import { invoke } from '@/lib/ipc/commands';
 import type { useAiConnectionQuery } from '@/lib/query/hooks';
 import type { AiEndpoint } from '@/lib/types/ipc';
 import { SettingRow } from './SettingRow';
 import { AiStatusCard } from './AiStatusCard';
 import { ApiKeyField } from './ApiKeyField';
-import { aiFieldSaveButton, settingsButton, settingsQuietButton } from './styles';
+import { SettingSaveField } from './SettingSaveField';
+import { settingsButton, settingsQuietButton } from './styles';
 
 type ConnectionQuery = ReturnType<typeof useAiConnectionQuery>;
 
@@ -53,46 +53,6 @@ export function TestConnectionButton({ connection }: { connection: ConnectionQue
   );
 }
 
-function EndpointUrlField({
-  label,
-  draft,
-  error,
-  onChange,
-  onSave,
-}: {
-  label: string;
-  draft: string;
-  error: string | null;
-  onChange: (value: string) => void;
-  onSave: () => void;
-}) {
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <div className="flex items-center gap-2.5">
-        <TextInput
-          aria-label={label}
-          value={draft}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') onSave();
-          }}
-          className="w-ai-field"
-        />
-        <span className="flex w-ai-action justify-end gap-2">
-          <button type="button" onClick={onSave} className={aiFieldSaveButton}>
-            Save
-          </button>
-        </span>
-      </div>
-      {error && (
-        <span role="alert" className="text-settings-meta text-settings-error">
-          {error}
-        </span>
-      )}
-    </div>
-  );
-}
-
 type EndpointSettingRowsProps = {
   accountId: string;
   endpoint: AiEndpoint;
@@ -128,7 +88,7 @@ export function EndpointSettingRows({
   return (
     <div className="flex flex-col">
       <SettingRow label={urlLabel} description="Base URL including its version path.">
-        <EndpointUrlField
+        <SettingSaveField
           label={urlLabel}
           draft={draft}
           error={error}
