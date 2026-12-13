@@ -224,6 +224,7 @@ export function playwrightAiChatStream(identity: AiChatEventIdentity): AiChatEve
   return [
     { ...identity, kind: 'started' },
     ...catalogueEvents(identity),
+    { ...identity, kind: 'modelWaiting', round: 1, phase: 'model' },
     {
       ...identity,
       kind: 'toolCallStarted',
@@ -251,6 +252,7 @@ export function playwrightAiChatStream(identity: AiChatEventIdentity): AiChatEve
       durationMillis: SEARCH_DURATION_MS,
       catalogue: null,
     },
+    { ...identity, kind: 'modelWaiting', round: FINAL_ROUND, phase: 'model' },
     {
       ...identity,
       kind: 'textDelta',
@@ -285,6 +287,7 @@ export function playwrightAiChatAgentStepsStream(identity: AiChatEventIdentity):
       foldsEarlierSummary: false,
     },
     ...catalogueEvents(identity),
+    { ...identity, kind: 'modelWaiting', round: 1, phase: 'model' },
     {
       ...identity,
       kind: 'thinkingDelta',
@@ -301,6 +304,7 @@ export function playwrightAiChatAgentStepsStream(identity: AiChatEventIdentity):
       returned: true,
     },
     ...billRoundEvents(identity),
+    { ...identity, kind: 'modelWaiting', round: FINAL_ROUND, phase: 'model' },
     {
       ...identity,
       kind: 'textDelta',

@@ -10,6 +10,11 @@ const neutralLineClass =
 const alertLineClass =
   'flex items-start gap-1.75 text-label-md font-normal tracking-normal text-error dark:text-dark-error';
 
+const answerNotices = {
+  roundLimit: 'Stopped after 25 steps. Ask a narrower question to continue.',
+  searchStalled: 'Repeated searches found no new messages. The answer uses the results so far.',
+};
+
 export function AssistantTerminalLine({
   outcome,
   errorKind,
@@ -34,11 +39,11 @@ export function AssistantTerminalLine({
     );
   }
 
-  if (outcome === 'roundLimit') {
+  if (outcome !== 'failed') {
     return (
       <div className={neutralLineClass}>
         <Info aria-hidden="true" size={ICON_SIZE.sm} className="mt-0.5 shrink-0" />
-        <span>Stopped after 25 steps. Ask a narrower question to continue.</span>
+        <span>{answerNotices[outcome]}</span>
       </div>
     );
   }

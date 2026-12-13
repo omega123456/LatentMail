@@ -74,6 +74,7 @@ function createMessage(role: AssistantRole, text: string, streaming: boolean): A
     errorMessage: null,
     sources: [],
     finalRound: null,
+    modelWait: null,
     streaming: streaming,
     createdAt: getTime(new Date()),
   };
@@ -119,13 +120,25 @@ export function beginAssistantExchange(
   };
 }
 
+export function applyAssistantModelWait(
+  messages: AssistantMessage[],
+  event: Extract<AiChatEvent, { kind: 'modelWaiting' }>,
+): AssistantMessage[] {
+  return withLastAssistant(messages, (entry) => ({ ...entry, modelWait: event }));
+}
+
 function updateAssistantParts(
   messages: AssistantMessage[],
   updater: (parts: AssistantMessagePart[]) => AssistantMessagePart[],
 ): AssistantMessage[] {
   return withLastAssistant(messages, (entry) => {
     const parts = updater(entry.parts);
-    return { ...entry, parts: parts, text: extractVisibleText(parts) || entry.text };
+    return {
+      ...entry,
+      modelWait: null,
+      parts: parts,
+      text: extractVisibleText(parts) || entry.text,
+    };
   });
 }
 
@@ -234,6 +247,7 @@ export function finishAssistantExchange(
       finalRound: payload.finalRound,
       errorKind: payload.errorKind,
       errorMessage: payload.errorMessage,
+      modelWait: null,
       streaming: false,
       sources: payload.outcome === 'stopped' ? [] : entry.sources,
     })),

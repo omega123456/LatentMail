@@ -13,7 +13,7 @@ use latentmail_lib::{
             },
             events::{
                 elapsed_millis, ChatError, ChatErrorKind, ChatEvent, ChatEventPayload, ChatOutcome,
-                ChatSource, CompactionMode, CompactionScope, EventIdentity,
+                ChatSource, CompactionMode, CompactionScope, EventIdentity, ModelPhase,
             },
             prompt::{render_system_prompt, render_tool_reference, SystemPromptInput},
             references::ReferenceEntry,
@@ -62,6 +62,15 @@ fn event_contract_serializes_started_thinking_and_text_kinds_with_exact_keys() {
     assert_eq!(started["requestId"], "req-1");
     assert_eq!(started["sessionId"], "sess-1");
     assert_eq!(started["accountId"], "acc-1");
+
+    let waiting = serialized_event(ChatEventPayload::ModelWaiting {
+        round: 3,
+        phase: ModelPhase::FinalAnswer,
+    });
+    assert_eq!(waiting, json!({
+        "requestId": "req-1", "sessionId": "sess-1", "accountId": "acc-1",
+        "kind": "modelWaiting", "round": 3, "phase": "finalAnswer"
+    }));
 
     let thinking_delta = serialized_event(ChatEventPayload::ThinkingDelta {
         part_id: "thinking-1".into(),
@@ -310,6 +319,7 @@ fn assert_done_outcomes_and_errors() {
         (ChatOutcome::Stopped, "stopped"),
         (ChatOutcome::Failed, "failed"),
         (ChatOutcome::RoundLimit, "roundLimit"),
+        (ChatOutcome::SearchStalled, "searchStalled"),
     ] {
         let done = serialized_event(ChatEventPayload::Done {
             outcome: outcome,

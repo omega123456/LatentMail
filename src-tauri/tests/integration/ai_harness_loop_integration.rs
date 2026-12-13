@@ -1,3 +1,4 @@
+use super::ai_harness_compaction_integration::{json_completion_response, valid_summary};
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -20,6 +21,8 @@ use latentmail_lib::{
         provider::ThinkingMode,
         tools::{
             parse_json_args, tool_schema, CanonicalInput, Tool, ToolContext, ToolDisplay,
+            search_messages::{SearchMessagesArgs, SearchMessagesTool, SEARCH_MESSAGES_NAME, SEARCH_PAGE_SIZE},
+            ToolFailure,
             ToolFuture, ToolOutcome, ToolRegistry,
         },
         AiService, BaseUrlUpdate, ChatModelUpdate, EnabledUpdate, ThinkingUpdate,
@@ -178,6 +181,271 @@ async fn execute_fake_lookup(spec: LookupRunSpec) -> ToolOutcome {
             catalogue: None,
         },
     )
+}
+
+struct SyntheticSearch;
+
+impl<R: Runtime> Tool<R> for SyntheticSearch {
+    fn name(&self) -> &'static str {
+        SEARCH_MESSAGES_NAME
+    }
+
+    fn description(&self) -> &'static str {
+        "Search synthetic reports"
+    }
+
+    fn parameters_schema(&self) -> Value {
+        tool_schema::<SearchMessagesArgs>()
+    }
+
+    fn parse(&self, raw_arguments: &str) -> Result<CanonicalInput, String> {
+        <SearchMessagesTool as Tool<R>>::parse(&SearchMessagesTool, raw_arguments)
+    }
+
+    fn display_target(&self, input: &CanonicalInput, context: &ToolContext<R>) -> Option<String> {
+        SearchMessagesTool.display_target(input, context)
+    }
+
+    fn execute<'a>(&'a self, context: &'a ToolContext<R>, input: &'a CanonicalInput) -> ToolFuture<'a> {
+        let arguments = serde_json::from_value(input.json.clone()).unwrap();
+        Box::pin(async move { synthetic_page(context, arguments) })
+    }
+}
+
+fn synthetic_page<R: Runtime>(context: &ToolContext<R>, arguments: SearchMessagesArgs) -> ToolOutcome {
+    if arguments.query == "error" {
+        return ToolOutcome::failed(ToolFailure::public("Unavailable".to_owned()), None);
+    }
+    let total = match arguments.query.as_str() {
+        "empty" => 0,
+        "wide" => SEARCH_PAGE_SIZE * 3,
+        "changing" => SEARCH_PAGE_SIZE + arguments.offset,
+        _ => SEARCH_PAGE_SIZE,
+    };
+    let mut display = ToolDisplay {
+        count: (arguments.query != "missing").then_some(total),
+        ..ToolDisplay::default()
+    };
+    let end = total.min(arguments.offset + SEARCH_PAGE_SIZE);
+    for index in arguments.offset..end {
+        let assigned = context.references.assign(MessageIdentity {
+            message_id: format!("report-{index}"),
+            thread_id: format!("thread-{index}"),
+            sender: "Sender <sender@example.com>".into(),
+            subject: format!("Report {index}"),
+            sent_at: 0,
+        }).unwrap();
+        display.references.record(assigned);
+    }
+    ToolOutcome::done(format!("Synthetic rows: {:?}", display.references.shown), display)
+}
+
+fn search_response(query: &str, sort: &str, offset: usize) -> ResponseTemplate {
+    let arguments = json!({"query":query,"sort":sort,"offset":offset}).to_string();
+    sse_response(&sse_tool_calls(None, vec![("search", SEARCH_MESSAGES_NAME, &arguments)]))
+}
+
+struct SearchReplay {
+    requests: Vec<Value>,
+    events: Vec<Value>,
+}
+
+impl SearchReplay {
+    fn prompt(&self, round: usize) -> String {
+        self.requests[round - 1]["messages"].to_string()
+    }
+
+    fn assert_forced(&self, round: usize, outcome: &str) {
+        assert_eq!(self.requests.len(), round);
+        assert!(self.requests[..round - 1].iter().all(|request| request.get("tools").is_some()));
+        let request = &self.requests[round - 1];
+        assert!(request.get("tools").is_none());
+        assert_eq!(request["messages"].as_array().unwrap().last().unwrap()["content"], "Answer now.");
+        let waits: Vec<_> = self.events.iter().filter(|event| event["phase"] == "finalAnswer").collect();
+        assert_eq!(waits.len(), 1);
+        assert_eq!(waits[0]["round"], round);
+        let [sources, done] = self.events.last_chunk::<2>().unwrap();
+        assert_eq!(sources["kind"], "sources");
+        assert_eq!(sources["sources"][0]["reference"], 1);
+        assert_eq!(done["outcome"], outcome);
+        assert_eq!(done["finalRound"], round);
+    }
+}
+
+async fn replay_searches(responses: Vec<ResponseTemplate>) -> SearchReplay {
+    let server = MockServer::start().await;
+    let captured = mount_script(&server, responses).await;
+    let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
+    ask_search_question(&fixture).await;
+    let events = wait_for_done(&fixture.events, 1).await;
+    let requests = captured.lock().unwrap().clone();
+    SearchReplay { requests, events }
+}
+
+async fn ask_search_question(fixture: &LoopFixture) {
+    let registry = ToolRegistry::default_registry().with_tool(Arc::new(SyntheticSearch));
+    start_with(StartRunInput {
+        app: fixture.app.handle().clone(),
+        service: &fixture.service,
+        request: SessionBeginRequest {
+            account_id: "acc-1",
+            session_id: "sess-1",
+            question: "Find reports",
+            open_thread_id: None,
+        },
+        thinking_override: None,
+    }, HarnessConfig { registry: registry, limits: HarnessLimits::default() }).await.unwrap();
+}
+
+const WARNING: &str = "Repeated searches added no new messages";
+const REDIRECT: &str = "one untried search_messages page";
+
+fn search_sequence(first_repeat: usize, alternative: bool) -> Vec<ResponseTemplate> {
+    let mut script = Vec::new();
+    if alternative {
+        script.push(search_response("wide", "newest", 0));
+    }
+    while script.len() < first_repeat - 2 {
+        script.push(search_response(&format!("label:Report{}", script.len()), "newest", 0));
+    }
+    script.push(search_response("  label:Report  ", "newest", 0));
+    script.push(search_response("label:Report", "oldest", 0));
+    script.push(search_response("label:Report", "newest", 0));
+    script.push(search_response("label:Report", "oldest", 1));
+    script
+}
+
+#[tokio::test]
+async fn searches_warn_redirect_then_force_without_replaying_duplicate_rows() {
+    let mut script = search_sequence(9, true);
+    script.push(search_response("label:Report", "oldest", 1));
+    script.push(sse_response(&sse_text("Report [1]")));
+    let replay = replay_searches(script).await;
+    assert!(!replay.prompt(10).contains(WARNING));
+    assert_eq!(replay.prompt(11).matches(WARNING).count(), 1);
+    assert!(!replay.prompt(11).contains(REDIRECT));
+    let redirected = replay.prompt(12);
+    assert_eq!(redirected.matches(REDIRECT).count(), 1);
+    assert!(redirected.contains(r#"\"offset\":10"#));
+    assert!(redirected.contains("No new messages. Earlier references"));
+    assert_eq!(redirected.matches("Synthetic rows").count(), 9);
+    let finish = replay.events.iter().find(|event| event["kind"] == "toolCallFinished" && event["round"] == 11).unwrap();
+    assert_eq!(finish["outcome"], "done");
+    assert_eq!(finish["count"], SEARCH_PAGE_SIZE);
+    replay.assert_forced(13, "searchStalled");
+}
+
+#[tokio::test]
+async fn redirect_recovers_on_an_overlapping_page_with_new_references() {
+    let mut script = search_sequence(9, true);
+    script.push(search_response("wide", "newest", 5));
+    script.push(search_response("wide", "oldest", 5));
+    script.push(sse_response(&sse_text("Found more [11]")));
+    let replay = replay_searches(script).await;
+    assert_eq!(replay.prompt(13).matches("Synthetic rows").count(), 10);
+    assert_eq!(replay.prompt(14).matches("Synthetic rows").count(), 11);
+    assert_eq!(replay.events.last().unwrap()["outcome"], "complete");
+}
+
+#[tokio::test]
+async fn late_searches_stop_at_twenty_four_when_coverage_is_complete() {
+    let mut script = search_sequence(22, false);
+    script.push(sse_response(&sse_text("Report [1]")));
+    let replay = replay_searches(script).await;
+    assert!(replay.prompt(24).contains(WARNING));
+    assert!(!replay.prompt(25).contains(REDIRECT));
+    replay.assert_forced(25, "searchStalled");
+}
+
+#[tokio::test]
+async fn late_recovery_round_preserves_the_hard_cap() {
+    let mut script = search_sequence(22, true);
+    script.push(search_response("label:Report", "oldest", 0));
+    script.push(sse_response(&sse_text("Report [1]")));
+    let replay = replay_searches(script).await;
+    assert!(replay.prompt(25).contains(REDIRECT));
+    replay.assert_forced(26, "roundLimit");
+}
+
+#[tokio::test]
+async fn repeated_empty_searches_force_but_never_execute_a_tool_only_final() {
+    let empty = search_response("empty", "newest", 0);
+    let mut script = vec![empty; 4];
+    script.push(search_response("ignored", "newest", 0));
+    let replay = replay_searches(script).await;
+    assert!(!replay.prompt(3).contains(WARNING));
+    assert!(replay.prompt(4).contains(WARNING));
+    assert!(replay.requests[4].get("tools").is_none());
+    let done = replay.events.last().unwrap();
+    assert_eq!(done["outcome"], "failed");
+    assert_eq!(done["error"]["kind"], "invalidResponse");
+    assert!(!replay.events.iter().any(|event| event["round"] == 5 && event["kind"] == "toolCallStarted"));
+}
+
+#[tokio::test]
+async fn mixed_batches_changed_totals_and_failed_repeats_do_not_stall() {
+    let mixed = sse_response(&sse_tool_calls(None, vec![
+        ("c1", SEARCH_MESSAGES_NAME, r#"{"query":"changing"}"#),
+        ("c2", SEARCH_MESSAGES_NAME, r#"{"offset":501}"#),
+    ]));
+    let mut script = vec![mixed, search_response("changing", "oldest", 0), search_response("changing", "oldest", 1)];
+    for query in ["error", "missing"] {
+        script.extend(vec![search_response(query, "newest", 0); 4]);
+    }
+    script.push(search_response("Case", "newest", 500));
+    script.push(search_response("Case", "newest", 500));
+    script.push(search_response("case", "newest", 500));
+    script.push(sse_response(&sse_text("Done")));
+    let replay = replay_searches(script).await;
+    assert_round_starts_precede_its_finishes(&replay.events, 1);
+    assert!(!replay.prompt(15).contains(WARNING));
+    assert_eq!(replay.events.last().unwrap()["outcome"], "complete");
+}
+
+fn overflow_and_summary() -> [ResponseTemplate; 2] {
+    [
+        ResponseTemplate::new(400).set_body_json(json!({"error":{"message":"context_length_exceeded"}})),
+        json_completion_response(&valid_summary("Earlier reports [1]")),
+    ]
+}
+
+#[tokio::test]
+async fn replacing_current_evidence_clears_the_warning_and_page_coverage() {
+    let mut script = search_sequence(9, false);
+    let next_page = script.pop().unwrap();
+    script.extend(overflow_and_summary());
+    script.push(next_page);
+    script.push(sse_response(&sse_text("Answer [1]")));
+    let replay = replay_searches(script).await;
+    let last = replay.requests.last().unwrap();
+    assert!(last.get("tools").is_some());
+    let latest = last["messages"].as_array().unwrap().last().unwrap();
+    assert!(latest["content"].as_str().unwrap().starts_with("Synthetic rows"));
+    assert_eq!(replay.events.last().unwrap()["outcome"], "complete");
+}
+
+#[tokio::test]
+async fn new_questions_reset_progress_but_summarising_earlier_questions_does_not() {
+    let mut script = search_sequence(9, false);
+    script.pop();
+    script.push(sse_response(&sse_text("First answer [1]")));
+    let page = search_response("label:Report", "newest", 0);
+    script.extend(vec![page.clone(); 3]);
+    script.extend(overflow_and_summary());
+    script.push(page);
+    script.push(sse_response(&sse_text("Second answer [1]")));
+    let server = MockServer::start().await;
+    let captured = mount_script(&server, script).await;
+    let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
+    ask_search_question(&fixture).await;
+    wait_for_done(&fixture.events, 1).await;
+    ask_search_question(&fixture).await;
+    let events = wait_for_done(&fixture.events, 2).await;
+    let requests = captured.lock().unwrap();
+    assert_eq!(requests[12]["messages"].to_string().matches(WARNING).count(), 1);
+    assert_eq!(requests[14]["messages"].to_string().matches(WARNING).count(), 2);
+    assert_eq!(events.last().unwrap()["outcome"], "searchStalled");
+    assert_eq!(events.last().unwrap()["finalRound"], 5);
 }
 
 struct ScriptedResponder {

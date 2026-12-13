@@ -67,7 +67,12 @@ export type AiChatErrorKind =
   | 'contextExceeded'
   | 'reasoningBudget';
 
-export type AiChatOutcome = 'complete' | 'stopped' | 'failed' | 'roundLimit';
+export type AiChatOutcome = 'complete' | 'stopped' | 'failed' | 'roundLimit' | 'searchStalled';
+
+export interface AiChatModelWait {
+  round: number;
+  phase: 'model' | 'finalAnswer';
+}
 
 export type AiChatCompactionScope = 'earlierQuestions' | 'currentQuestion';
 
@@ -95,6 +100,7 @@ export interface AiChatContextUsage {
 export type AiChatEvent = AiChatEventIdentity &
   (
     | { kind: 'started' }
+    | ({ kind: 'modelWaiting' } & AiChatModelWait)
     | ({ kind: 'contextUsage' } & AiChatContextUsage)
     | { kind: 'thinkingDelta'; partId: string; round: number; text: string }
     | {

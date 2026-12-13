@@ -256,9 +256,10 @@ struct TerminalEvents<'a> {
 
 fn assert_answer(terminal: TerminalEvents<'_>, answer: &str, sources: Vec<Value>) {
     let TerminalEvents { events, round } = terminal;
-    let [text, reading, cards, done]: &[Value; 4] = events
+    let [waiting, text, reading, cards, done]: &[Value; 5] = events
         .try_into()
-        .expect("Expected text, context usage, sources and done");
+        .expect("Expected model wait, text, context usage, sources and done");
+    assert_model_wait(waiting, round);
     assert_eq!(reading["kind"], "contextUsage");
     assert_eq!(text["kind"], "textDelta");
     assert_eq!(text["round"], round);
@@ -271,14 +272,21 @@ fn assert_answer(terminal: TerminalEvents<'_>, answer: &str, sources: Vec<Value>
     assert_eq!(done["error"], Value::Null);
 }
 
+fn assert_model_wait(event: &Value, round: usize) {
+    assert_eq!(event["kind"], "modelWaiting");
+    assert_eq!(event["round"], round);
+    assert_eq!(event["phase"], "model");
+}
+
 fn assert_calls<'a>(events: &'a [Value], tools: &[&str]) -> TerminalEvents<'a> {
     assert_eq!(events[0]["kind"], "started");
     let mut remaining = &events[1..];
     let mut ids = HashSet::new();
     for (round, tool) in tools.iter().enumerate() {
         if round > 0 {
-            assert_eq!(remaining[0]["kind"], "contextUsage");
-            remaining = &remaining[1..];
+            assert_model_wait(&remaining[0], round);
+            assert_eq!(remaining[1]["kind"], "contextUsage");
+            remaining = &remaining[2..];
         }
         let (pair, rest) = remaining
             .split_first_chunk::<2>()
@@ -462,14 +470,15 @@ async fn follow_up_cites_the_original_message_after_summarising_earlier_exchange
     assert_answer(terminal, first, vec![source(1, november())]);
     let events = mailbox.ask("Who sent it?").await;
     assert_eq!(events[0]["kind"], "started");
-    assert_eq!(events[1]["kind"], "compactionStarted");
-    assert_eq!(events[1]["scope"], "earlierQuestions");
-    assert_eq!(events[2]["kind"], "compactionFinished");
-    assert_eq!(events[2]["partId"], events[1]["partId"]);
-    assert_eq!(events[2]["mode"], "summarised");
+    assert_model_wait(&events[1], 1);
+    assert_eq!(events[2]["kind"], "compactionStarted");
+    assert_eq!(events[2]["scope"], "earlierQuestions");
+    assert_eq!(events[3]["kind"], "compactionFinished");
+    assert_eq!(events[3]["partId"], events[2]["partId"]);
+    assert_eq!(events[3]["mode"], "summarised");
     assert_answer(
         TerminalEvents {
-            events: &events[3..],
+            events: &events[4..],
             round: 1,
         },
         follow_up,
@@ -492,11 +501,12 @@ async fn unsupported_tools_fail_without_sources_after_the_reasoning_ladder() {
     let mailbox = Mailbox::new(vec![rejected; TIERS]).await;
     let events = mailbox.ask(BILL_QUESTION).await;
     let terminal = assert_calls(&events, &["list_tools"]).events;
-    assert_eq!(terminal.len(), 1);
-    assert_eq!(terminal[0]["kind"], "done");
-    assert_eq!(terminal[0]["outcome"], "failed");
-    assert_eq!(terminal[0]["finalRound"], 1);
-    assert_eq!(terminal[0]["error"], json!({"kind":"toolsUnsupported"}));
+    let [waiting, done]: &[Value; 2] = terminal.try_into().unwrap();
+    assert_model_wait(waiting, 1);
+    assert_eq!(done["kind"], "done");
+    assert_eq!(done["outcome"], "failed");
+    assert_eq!(done["finalRound"], 1);
+    assert_eq!(done["error"], json!({"kind":"toolsUnsupported"}));
     assert_eq!(mailbox.requests.lock().unwrap().len(), TIERS);
 }
 

@@ -42,7 +42,7 @@ function followSignature(messages: AssistantMessageModel[]): string {
     lastPart && (lastPart.kind === 'text' || lastPart.kind === 'thinking')
       ? lastPart.text.length
       : 0;
-  return `${messages.length}:${last.parts.length}:${partTextLength}:${last.text.length}:${last.sources.length}:${last.outcome}`;
+  return `${messages.length}:${last.parts.length}:${partTextLength}:${last.text.length}:${last.sources.length}:${last.outcome}:${last.modelWait?.phase}`;
 }
 
 function EarlierCompactionMarkers({

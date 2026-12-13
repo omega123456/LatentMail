@@ -38,6 +38,7 @@ function streamingMessages(): AssistantMessage[] {
       errorMessage: null,
       sources: [],
       finalRound: null,
+      modelWait: null,
       streaming: false,
       createdAt: 0,
     },
@@ -51,6 +52,7 @@ function streamingMessages(): AssistantMessage[] {
       errorMessage: null,
       sources: [],
       finalRound: null,
+      modelWait: null,
       streaming: true,
       createdAt: 0,
     },
@@ -165,6 +167,21 @@ it('routes every harness event kind into the message parts, references, sources 
   expect(message.streaming).toBe(false);
   expect(useAssistantStore.getState().knownReferences).toEqual([REFERENCE_EIGHT]);
   expect(useAssistantStore.getState().activeRequestId).toBeNull();
+});
+
+it('clears a wait when output, a tool or compaction starts, and on terminal events', () => {
+  const wait = { ...identity(), kind: 'modelWaiting', phase: 'model', round: 1 } as const;
+  const events = fullEventSequence().filter((event) =>
+    ['thinkingDelta', 'textDelta', 'toolCallStarted', 'compactionStarted', 'done'].includes(
+      event.kind,
+    ),
+  );
+  for (const event of events) {
+    handleAssistantChatEvent(wait);
+    expect(useAssistantStore.getState().messages[1].modelWait).toEqual(wait);
+    handleAssistantChatEvent(event);
+    expect(useAssistantStore.getState().messages[1].modelWait).toBeNull();
+  }
 });
 
 it('adopts the request identity from the first event when the command has not returned yet', () => {

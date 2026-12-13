@@ -62,6 +62,14 @@ pub enum ChatOutcome {
     Stopped,
     Failed,
     RoundLimit,
+    SearchStalled,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelPhase {
+    Model,
+    FinalAnswer,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -117,6 +125,10 @@ impl ChatSource {
 )]
 pub enum ChatEventPayload {
     Started,
+    ModelWaiting {
+        round: usize,
+        phase: ModelPhase,
+    },
     ThinkingDelta {
         part_id: String,
         round: usize,

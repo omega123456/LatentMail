@@ -10,6 +10,7 @@ import {
 import {
   applyAssistantCompactionFinished,
   applyAssistantCompactionStarted,
+  applyAssistantModelWait,
   applyAssistantSources,
   applyAssistantTextDelta,
   applyAssistantThinkingDelta,
@@ -38,6 +39,7 @@ export type AssistantMessage = {
   errorMessage: string | null;
   sources: AiChatSource[];
   finalRound: number | null;
+  modelWait: Extract<AiChatEvent, { kind: 'modelWaiting' }> | null;
   streaming: boolean;
   createdAt: number;
 };
@@ -62,6 +64,7 @@ type AssistantState = AssistantData & {
   retry: (question: string) => void;
   stop: () => void;
   adoptRequest: (requestId: string) => void;
+  modelWaiting: (event: Extract<AiChatEvent, { kind: 'modelWaiting' }>) => void;
   thinkingDelta: (event: Extract<AiChatEvent, { kind: 'thinkingDelta' }>) => void;
   thinkingFinished: (event: Extract<AiChatEvent, { kind: 'thinkingFinished' }>) => void;
   textDelta: (event: Extract<AiChatEvent, { kind: 'textDelta' }>) => void;
@@ -136,6 +139,8 @@ function startChatRequest(set: StoreSet, get: StoreGet, question: string) {
 function buildEventActions(set: StoreSet) {
   return {
     adoptRequest: (requestId: string) => set({ activeRequestId: requestId }),
+    modelWaiting: (event: Extract<AiChatEvent, { kind: 'modelWaiting' }>) =>
+      set((state) => ({ messages: applyAssistantModelWait(state.messages, event) })),
     thinkingDelta: (event: Extract<AiChatEvent, { kind: 'thinkingDelta' }>) =>
       set((state) => ({ messages: applyAssistantThinkingDelta(state.messages, event) })),
     thinkingFinished: (event: Extract<AiChatEvent, { kind: 'thinkingFinished' }>) =>

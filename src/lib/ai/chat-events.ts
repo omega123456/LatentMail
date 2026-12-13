@@ -15,6 +15,7 @@ type ChatEventHandlers = {
 const CHAT_EVENT_HANDLERS: ChatEventHandlers = {
   started: (state, event) => state.adoptRequest(event.requestId),
   contextUsage: (state, event) => state.setContextUsage(event),
+  modelWaiting: (state, event) => state.modelWaiting(event),
   thinkingDelta: (state, event) => {
     state.adoptRequest(event.requestId);
     state.thinkingDelta(event);
@@ -59,7 +60,8 @@ const CHAT_EVENT_HANDLERS: ChatEventHandlers = {
 function matchesActiveSession(state: AssistantStoreState, event: AiChatEvent): boolean {
   const sameSession = event.sessionId === state.sessionId && event.accountId === state.accountId;
   if (!sameSession) return false;
-  if (state.activeRequestId === null) return isStreaming(state.messages);
+  if (!isStreaming(state.messages)) return false;
+  if (state.activeRequestId === null) return event.kind !== 'modelWaiting';
   return state.activeRequestId === event.requestId;
 }
 

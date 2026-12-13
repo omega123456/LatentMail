@@ -1,4 +1,5 @@
 import { CopyButton } from '@/components/shared/CopyButton';
+import { MODEL_WAIT_LABELS } from '@/lib/ai/assistant-status';
 import { AI_ERROR_COPY } from '@/lib/ai/tool-presentation';
 import type { AiChatSource } from '@/lib/types/ipc';
 import type { AssistantMessage as AssistantMessageModel } from '@/stores/assistant';
@@ -165,6 +166,26 @@ function renderBlock(block: RenderBlock, context: BlockViewContext) {
   return <p className={`text-body-sm whitespace-pre-wrap ${interimTone}`}>{block.part.text}</p>;
 }
 
+function StreamingIndicator({ modelWait }: Pick<AssistantMessageModel, 'modelWait'>) {
+  if (modelWait) {
+    return (
+      <span
+        aria-hidden="true"
+        className="text-label-md text-on-surface-variant dark:text-dark-on-surface-variant"
+      >
+        {MODEL_WAIT_LABELS[modelWait.phase]}
+      </span>
+    );
+  }
+  return (
+    <span
+      data-testid="assistant-caret"
+      aria-hidden="true"
+      className="inline-block h-3.5 w-1.5 rounded-glyph bg-primary dark:bg-dark-primary"
+    />
+  );
+}
+
 function AssistantMessageContent({
   message,
   blocks,
@@ -198,13 +219,7 @@ function AssistantMessageContent({
       {answerText.length > 0 && (
         <AssistantMarkdown text={answerText} knownReferences={knownReferences} />
       )}
-      {message.streaming && (
-        <span
-          data-testid="assistant-caret"
-          aria-hidden="true"
-          className="inline-block h-3.5 w-1.5 rounded-glyph bg-primary dark:bg-dark-primary"
-        />
-      )}
+      {message.streaming && <StreamingIndicator modelWait={message.modelWait} />}
       <AssistantTerminalLine
         outcome={message.outcome}
         errorKind={message.errorKind}

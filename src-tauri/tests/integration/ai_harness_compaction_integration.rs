@@ -744,6 +744,12 @@ async fn provider_overflow_recovers_once_and_fails_on_second_overflow() {
     let after_first = wait_for_done(&fixture.events, 1).await;
     assert_eq!(after_first.last().unwrap()["outcome"], "complete");
 
+    let waits: Vec<_> = after_first.iter().filter(|event| event["kind"] == "modelWaiting").collect();
+    assert_eq!(waits.len(), 2);
+    assert_eq!(waits[0], waits[1]);
+    assert_eq!(waits[0]["phase"], "model");
+    assert_eq!(after_first.iter().filter(|event| event["kind"] == "contextUsage").count(), 1);
+
     start_bulk_question(&fixture, &registry, "Second overflow question").await;
     let after_second = wait_for_done(&fixture.events, 2).await;
     let last_done = after_second.last().unwrap();

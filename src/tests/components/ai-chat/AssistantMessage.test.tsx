@@ -21,6 +21,7 @@ const message = (overrides: Partial<AssistantMessageModel> = {}): AssistantMessa
   errorMessage: null,
   sources: [],
   finalRound: 1,
+  modelWait: null,
   streaming: false,
   createdAt: 0,
   ...overrides,
@@ -147,6 +148,30 @@ it('renders parts in arrival order, mutes interim text on completion, and orders
     screen.getByText('Stopped after 25 steps. Ask a narrower question to continue.'),
   ).toBeInTheDocument();
   expect(screen.getByText('Sources · 2')).toBeInTheDocument();
+});
+
+it('keeps stalled answers and sources available without copying the stop notice', async () => {
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  const answer = multiPartMessage();
+  render(
+    <AssistantMessage
+      message={{ ...answer, outcome: 'searchStalled' }}
+      onSourceActivate={vi.fn()}
+    />,
+  );
+  expect(screen.getByText('Answer ready, 2 sources')).toBeInTheDocument();
+  expect(screen.getByText('Sources · 2')).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'Repeated searches found no new messages. The answer uses the results so far.',
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Stopped after 25 steps/)).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Copy message' }));
+  expect(writeText).toHaveBeenCalledWith(answer.text);
+  expect(await screen.findByText('Copied message')).toBeInTheDocument();
 });
 
 it('suppresses a duplicate terminal alert when compaction already failed with contextExceeded', () => {

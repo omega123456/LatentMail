@@ -18,6 +18,7 @@ const message = (overrides: Partial<AssistantMessage> = {}): AssistantMessage =>
   errorMessage: null,
   sources: [],
   finalRound: null,
+  modelWait: null,
   streaming: false,
   createdAt: 0,
   ...overrides,

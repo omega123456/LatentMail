@@ -1,4 +1,5 @@
 import { formatCount } from '@/lib/format/strings';
+import type { AiChatModelWait } from '@/lib/types/ipc';
 import type { AssistantMessage } from '@/stores/assistant';
 import type {
   AssistantCompactionPart,
@@ -8,7 +9,13 @@ import type {
 } from '@/stores/assistant/parts';
 
 export type AssistantStatusKind =
-  'silent' | 'answering' | 'runningTools' | 'summarised' | 'answerReady' | 'stopped';
+  | 'silent'
+  | 'answering'
+  | 'modelWaiting'
+  | 'runningTools'
+  | 'summarised'
+  | 'answerReady'
+  | 'stopped';
 
 export type AssistantStatusPhase = {
   kind: AssistantStatusKind;
@@ -127,7 +134,19 @@ function stepPhase(
   return step(current, part, toolRounds);
 }
 
-function streamingPhase(parts: AssistantMessagePart[]): AssistantStatusPhase {
+export const MODEL_WAIT_LABELS: Record<AiChatModelWait['phase'], string> = {
+  model: 'Waiting for the model…',
+  finalAnswer: 'Preparing the final answer…',
+};
+
+function streamingPhase({ parts, modelWait }: AssistantMessage): AssistantStatusPhase {
+  if (modelWait) {
+    return {
+      kind: 'modelWaiting',
+      key: `wait-${modelWait.requestId}-${modelWait.round}-${modelWait.phase}`,
+      announcement: MODEL_WAIT_LABELS[modelWait.phase],
+    };
+  }
   const toolRounds = collectToolRounds(parts);
   return parts.reduce(
     (current, part) => stepPhase(current, part, toolRounds),
@@ -152,7 +171,8 @@ const PHASE_BY_OUTCOME: Record<
   AssistantOutcome,
   (message: AssistantMessage) => AssistantStatusPhase
 > = {
-  streaming: (message) => streamingPhase(message.parts),
+  streaming: streamingPhase,
+  searchStalled: answerReadyPhase,
   complete: answerReadyPhase,
   roundLimit: answerReadyPhase,
   stopped: () => STOPPED_PHASE,

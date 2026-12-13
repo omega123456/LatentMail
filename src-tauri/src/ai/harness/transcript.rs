@@ -109,6 +109,17 @@ impl Transcript {
             .sum()
     }
 
+    pub(super) fn current_evidence_size(&self) -> usize {
+        let Some(exchange) = self.current_exchange() else {
+            return 0;
+        };
+        let intact_results: usize = exchange.turns.iter().map(|turn| match turn {
+            TranscriptTurn::ToolRound { results, .. } => results.iter().filter(|result| result.intact).count(),
+            _ => 0,
+        }).sum();
+        exchange.turns.len() + intact_results
+    }
+
     pub fn has_intact_call_in_current_exchange(&self, tool: &str, canonical_key: &str) -> bool {
         let Some(exchange) = self.exchanges.last() else {
             return false;

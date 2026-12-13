@@ -20,6 +20,7 @@ export function assistantMessage(overrides: Partial<AssistantMessage> = {}): Ass
     errorMessage: null,
     sources: [],
     finalRound: null,
+    modelWait: null,
     streaming: true,
     createdAt: 0,
     ...overrides,

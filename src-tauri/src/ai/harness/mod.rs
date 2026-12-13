@@ -3,6 +3,7 @@ pub mod compaction;
 pub mod events;
 pub mod prompt;
 pub mod references;
+mod search_progress;
 pub mod session;
 pub mod transcript;
 
@@ -26,7 +27,7 @@ use crate::{
             ToolDefinition,
         },
         tools::{
-            display_target_safely, execute_safely, parse_safely, unknown_tool_error,
+            display_target_safely, execute_safely, parse_safely, search_messages::SEARCH_MESSAGES_NAME, unknown_tool_error,
             CanonicalInput, CatalogueDetail, Tool, ToolCatalogue, ToolContext, ToolFailure,
             ToolOutcome, ToolOutcomeStatus, ToolRegistry, LIST_TOOLS_NAME,
         },
@@ -42,9 +43,10 @@ use self::{
     },
     events::{
         elapsed_millis, ChatErrorKind, ChatEventEmitter, ChatEventPayload, ChatOutcome, ChatSource,
-        DoneEvent, EventIdentity,
+        DoneEvent, EventIdentity, ModelPhase,
     },
     prompt::{render_system_prompt, render_tool_reference, SystemPromptInput},
+    search_progress::{BatchResult, NextStep, Observation, SearchProgress},
     session::{
         wait_for_cancel, ConversationCommit, SessionBeginRequest, SessionRegistry, SessionRun,
     },
@@ -230,6 +232,7 @@ struct HarnessRunner<R: Runtime> {
     thinking: ThinkingMode,
     part_counter: AtomicUsize,
     call_ids: HashSet<String>,
+    search_progress: SearchProgress,
     request_visible_text: String,
     base_system_prompt: String,
     budgets: ContextBudgets,
@@ -269,6 +272,7 @@ impl<R: Runtime> HarnessRunner<R> {
             thinking: init.thinking,
             part_counter: AtomicUsize::new(0),
             call_ids: HashSet::new(),
+            search_progress: SearchProgress::default(),
             request_visible_text: String::new(),
             base_system_prompt: base_system_prompt,
             budgets: budgets,
@@ -326,10 +330,20 @@ impl<R: Runtime> HarnessRunner<R> {
         };
         self.compaction_state.transcript.push_turn(turn);
         if round == round_limit {
-            self.run_forced_final_round(round_limit + 1).await;
+            self.run_forced_final_round(round + 1, ChatOutcome::RoundLimit).await;
             return RoundStep::Done;
         }
-        RoundStep::Continue
+        match self.search_progress.next_step() {
+            NextStep::Continue => RoundStep::Continue,
+            NextStep::Notice(text) => {
+                self.compaction_state.transcript.push_turn(TranscriptTurn::UserNotice { text });
+                RoundStep::Continue
+            }
+            NextStep::Answer => {
+                self.run_forced_final_round(round + 1, ChatOutcome::SearchStalled).await;
+                RoundStep::Done
+            }
+        }
     }
 
     async fn ensure_catalogue_pinned(&mut self) -> bool {
@@ -441,19 +455,22 @@ impl<R: Runtime> HarnessRunner<R> {
         }
     }
 
-    async fn run_forced_final_round(&mut self, final_round: usize) {
+    async fn run_forced_final_round(&mut self, final_round: usize, reason: ChatOutcome) {
         self.compaction_state
             .transcript
             .push_turn(TranscriptTurn::UserNotice {
                 text: ROUND_LIMIT_PROMPT.to_owned(),
             });
         match self.run_model_round(final_round, false).await {
+            ModelRoundOutcome::Completed(output) if output.text.trim().is_empty() => {
+                self.finish_failed(final_round, ChatErrorKind::InvalidResponse);
+            }
             ModelRoundOutcome::Completed(output) => {
                 self.record_visible_text(&output.text);
                 self.compaction_state
                     .transcript
                     .push_turn(TranscriptTurn::AssistantText { text: output.text });
-                self.finish_answered(ChatOutcome::RoundLimit, final_round);
+                self.finish_answered(reason, final_round);
             }
             ModelRoundOutcome::Cancelled(partial) => {
                 self.finish_stopped(final_round, partial);
@@ -510,7 +527,13 @@ impl<R: Runtime> HarnessRunner<R> {
     }
 
     async fn ensure_compacted(&mut self, trigger: CompactionTrigger) -> Option<ModelRoundOutcome> {
-        match self.run_compaction(trigger).await {
+        let before = self.compaction_state.transcript.current_evidence_size();
+        let outcome = self.run_compaction(trigger).await;
+        let evidence_replaced = self.compaction_state.transcript.current_evidence_size() < before;
+        if evidence_replaced {
+            self.search_progress = SearchProgress::default();
+        }
+        match outcome {
             CompactionOutcome::Ready => None,
             CompactionOutcome::Cancelled => Some(ModelRoundOutcome::Cancelled(None)),
             CompactionOutcome::Failed => {
@@ -565,6 +588,11 @@ impl<R: Runtime> HarnessRunner<R> {
         };
         let stream_future = async {
             let mut on_delta = |delta: RoundDelta<'_>| tracker.on_delta(delta);
+            let phase = match include_tools {
+                true => ModelPhase::Model,
+                false => ModelPhase::FinalAnswer,
+            };
+            self.emitter.emit(ChatEventPayload::ModelWaiting { round, phase });
             let result = self.provider.stream_round(request, &mut on_delta).await;
             (result, tracker)
         };
@@ -644,10 +672,15 @@ impl<R: Runtime> HarnessRunner<R> {
         let prepared = ToolBatchBuilder::new(self, round).prepare_all(output.tool_calls);
         let executed_results = self.run_scheduled_batch(round, prepared.scheduled).await?;
         let mut results = prepared.immediate_results;
-        for (slot_index, result) in executed_results {
-            results[slot_index] = Some(result);
+        if self.is_cancelled() {
+            return None;
         }
-        let ordered_results: Vec<ToolResultRecord> = results.into_iter().flatten().collect();
+        for completed in executed_results {
+            results[completed.slot_index] = Some(completed.result);
+        }
+        let mut batch: Vec<_> = results.into_iter().flatten().collect();
+        self.search_progress.observe(&mut batch);
+        let ordered_results = batch.into_iter().map(|result| result.record).collect();
         Some(TranscriptTurn::ToolRound {
             interim_text: non_empty_string(output.text),
             calls: prepared.call_records,
@@ -659,7 +692,7 @@ impl<R: Runtime> HarnessRunner<R> {
         &self,
         round: usize,
         scheduled: Vec<ScheduledTool<R>>,
-    ) -> Option<Vec<(usize, ToolResultRecord)>> {
+    ) -> Option<Vec<CompletedTool>> {
         if scheduled.is_empty() {
             return Some(Vec::new());
         }
@@ -833,7 +866,7 @@ impl<'a, R: Runtime> ToolBatchBuilder<'a, R> {
     fn into_batch(self, prepared_calls: Vec<PreparedCall<R>>) -> PreparedToolBatch<R> {
         let mut batch = PreparedToolBatch {
             call_records: Vec::with_capacity(prepared_calls.len()),
-            immediate_results: vec![None; prepared_calls.len()],
+            immediate_results: std::iter::repeat_with(|| None).take(prepared_calls.len()).collect(),
             scheduled: Vec::new(),
         };
         for (slot_index, prepared) in prepared_calls.into_iter().enumerate() {
@@ -870,6 +903,7 @@ impl<'a, R: Runtime> ToolBatchBuilder<'a, R> {
                 canonical_key: None,
                 input_json: input_json,
                 error_content: error_content,
+                observation: Observation::Failure,
             },
         )
     }
@@ -931,6 +965,7 @@ impl<'a, R: Runtime> ToolBatchBuilder<'a, R> {
         let CallAction::Immediate(result) = &prepared.action else {
             return;
         };
+        let result = &result.record;
         self.runner
             .emitter
             .emit(ChatEventPayload::ToolCallFinished {
@@ -957,6 +992,7 @@ fn fail_unparsed<R: Runtime>(call: ToolCall, error_content: String) -> PreparedC
             canonical_key: None,
             input_json: input_json,
             error_content: error_content,
+            observation: Observation::Failure,
         },
     )
 }
@@ -977,11 +1013,13 @@ fn refuse_repeat<R: Runtime>(
             canonical_key: Some(canonical.key),
             input_json: ensure_json_object(canonical.json),
             error_content: refusal,
+            observation: Observation::Repeat,
         },
     )
 }
 
 struct ImmediateFailure {
+    observation: Observation,
     target: Option<String>,
     canonical_key: Option<String>,
     input_json: Value,
@@ -1095,7 +1133,7 @@ struct RunnableCall<R: Runtime> {
 }
 
 enum CallAction<R: Runtime> {
-    Immediate(ToolResultRecord),
+    Immediate(BatchResult),
     Run(RunnableCall<R>),
 }
 
@@ -1116,7 +1154,7 @@ struct ScheduledTool<R: Runtime> {
 
 struct PreparedToolBatch<R: Runtime> {
     call_records: Vec<ToolCallRecord>,
-    immediate_results: Vec<Option<ToolResultRecord>>,
+    immediate_results: Vec<Option<BatchResult>>,
     scheduled: Vec<ScheduledTool<R>>,
 }
 
@@ -1127,8 +1165,17 @@ struct ScheduledToolRun<R: Runtime> {
     timeout: std::time::Duration,
 }
 
-async fn run_scheduled_tool<R: Runtime>(task: ScheduledToolRun<R>) -> (usize, ToolResultRecord) {
+struct CompletedTool {
+    slot_index: usize,
+    result: BatchResult,
+}
+
+async fn run_scheduled_tool<R: Runtime>(task: ScheduledToolRun<R>) -> CompletedTool {
     let started_at = Utc::now();
+    let search_arguments = match task.scheduled.tool_name.as_str() {
+        SEARCH_MESSAGES_NAME => serde_json::from_value(task.scheduled.input.json.clone()).ok(),
+        _ => None,
+    };
     let canonical_key = task.scheduled.input.key.clone();
     let execution = execute_safely(
         task.scheduled.tool,
@@ -1143,6 +1190,7 @@ async fn run_scheduled_tool<R: Runtime>(task: ScheduledToolRun<R>) -> (usize, To
         ),
     };
     let duration_millis = elapsed_millis(started_at);
+    let observation = Observation::executed(&task.scheduled.tool_name, search_arguments, &outcome);
     let preview: Vec<String> = outcome
         .display
         .preview
@@ -1169,7 +1217,10 @@ async fn run_scheduled_tool<R: Runtime>(task: ScheduledToolRun<R>) -> (usize, To
         shown_references: outcome.display.references.shown,
         intact: intact,
     };
-    (task.scheduled.slot_index, result)
+    CompletedTool {
+        slot_index: task.scheduled.slot_index,
+        result: BatchResult { record: result, observation: observation },
+    }
 }
 
 fn immediate_prepared<R: Runtime>(call: ToolCall, failure: ImmediateFailure) -> PreparedCall<R> {
@@ -1191,7 +1242,7 @@ fn immediate_prepared<R: Runtime>(call: ToolCall, failure: ImmediateFailure) -> 
     PreparedCall {
         target: failure.target,
         record: record,
-        action: CallAction::Immediate(result),
+        action: CallAction::Immediate(BatchResult { record: result, observation: failure.observation }),
     }
 }
 

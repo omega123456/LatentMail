@@ -4,6 +4,7 @@ import { AssistantStatusAnnouncer } from '@/components/ai-chat/AssistantStatusAn
 import type { AssistantMessage } from '@/stores/assistant';
 import {
   assistantMessage,
+  compactionPart,
   textPart,
   thinkingPart,
   toolCallPart,
@@ -30,6 +31,30 @@ it('renders a polite atomic status line', () => {
   expect(status).toHaveAttribute('aria-live', 'polite');
   expect(status).toHaveAttribute('aria-atomic', 'true');
   expect(status).toHaveTextContent('Stopped');
+});
+
+it('announces each wait once even if compaction separates two attempts', () => {
+  const modelWait = {
+    kind: 'modelWaiting',
+    requestId: 'request-1',
+    sessionId: 'session-1',
+    accountId: 'account-1',
+    round: 1,
+    phase: 'model',
+  } as const;
+  const { announce } = renderAnnouncer(assistantMessage({ modelWait }));
+  expect(announcedNode()).toHaveTextContent('Waiting for the model…');
+  const parts = [compactionPart()];
+  announce(assistantMessage({ parts }));
+  expect(announcedNode()).toHaveTextContent('Earlier messages summarised');
+  announce(assistantMessage({ modelWait, parts }));
+  expect(announcedNode()).toBeEmptyDOMElement();
+  announce(assistantMessage({ modelWait: { ...modelWait, round: SECOND_ROUND } }));
+  expect(announcedNode()).toHaveTextContent('Waiting for the model…');
+  announce(
+    assistantMessage({ modelWait: { ...modelWait, round: SECOND_ROUND, phase: 'finalAnswer' } }),
+  );
+  expect(announcedNode()).toHaveTextContent('Preparing the final answer…');
 });
 
 it('announces a multi-tool round once, with its full count, as soon as its starts arrive', () => {
