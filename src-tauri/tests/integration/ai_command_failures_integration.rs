@@ -1,6 +1,6 @@
 use latentmail_lib::ai::commands::{
     SelectAiChatModelPayload, SelectAiEmbeddingModelPayload, SetAiBaseUrlPayload,
-    SetAiEnabledPayload,
+    SetAiContextWindowPayload, SetAiEnabledPayload, SetAiThinkingPayload,
 };
 use latentmail_lib::ipc::{AppServices, CommandPayload};
 use latentmail_lib::sync::SyncEngineDeps;
@@ -195,6 +195,29 @@ async fn selecting_an_embedding_model_rejects_a_missing_vector_from_the_provider
     );
 }
 
+async fn assert_assistant_settings_fail_on_unreadable_db(
+    app: &tauri::App<tauri::test::MockRuntime>,
+) {
+    assert!(commands::set_ai_thinking(
+        AppServices::new(app.handle()),
+        CommandPayload(SetAiThinkingPayload {
+            account_id: "account".into(),
+            enabled: true
+        })
+    )
+    .await
+    .is_err());
+    assert!(commands::set_ai_context_window(
+        AppServices::new(app.handle()),
+        CommandPayload(SetAiContextWindowPayload {
+            account_id: "account".into(),
+            tokens: 65_536
+        })
+    )
+    .await
+    .is_err());
+}
+
 #[tokio::test]
 async fn ai_commands_surface_an_unreadable_database_instead_of_panicking() {
     let harness = harness();
@@ -231,6 +254,7 @@ async fn ai_commands_surface_an_unreadable_database_instead_of_panicking() {
     )
     .await
     .is_err());
+    assert_assistant_settings_fail_on_unreadable_db(app).await;
     assert!(
         commands::read_ai_index_status(AppServices::new(app.handle()))
             .await

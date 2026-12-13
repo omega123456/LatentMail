@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,28 +7,24 @@ import { useComposeStore } from '@/stores/compose';
 import { ipc } from '@/tests/ipc-mock';
 import { installWindowContextMenuBlocker, rightClick } from '@/tests/native-context-menu';
 
-function renderField(fieldRole: 'to' | 'cc' | 'bcc' = 'to') {
+function renderField(recipients: string[] = []) {
+  openSession(recipients);
   const client = new QueryClient();
   return render(
     <QueryClientProvider client={client}>
-      <RecipientField
-        fieldRole={fieldRole}
-        label="To"
-        accountId="account-1"
-        placeholder="Recipients"
-      />
+      <RecipientField fieldRole="to" label="To" accountId="account-1" placeholder="Recipients" />
     </QueryClientProvider>,
   );
 }
 
-const openSession = () =>
+const openSession = (recipients: string[]) =>
   act(() => {
     useComposeStore.getState().open({
       id: 'session',
       mode: 'new',
       accountId: 'account-1',
       from: 'me@example.com',
-      recipients: { to: [], cc: [], bcc: [] },
+      recipients: { to: recipients, cc: [], bcc: [] },
       subject: '',
       html: '',
     });
@@ -36,7 +32,6 @@ const openSession = () =>
 
 beforeEach(() => {
   act(() => useComposeStore.getState().close());
-  openSession();
 });
 
 it('commits typed text on Enter, strips a trailing comma via comma-key commit, and supports Tab/blur commit', async () => {
@@ -63,10 +58,8 @@ it('commits typed text on Enter, strips a trailing comma via comma-key commit, a
 
 it('removes the last chip on Backspace when the input is empty', async () => {
   const user = userEvent.setup();
-  renderField();
+  renderField(['a@example.com', 'b@example.com']);
   const input = screen.getByRole('combobox', { name: 'To' });
-  await user.type(input, 'a@example.com{Enter}');
-  await user.type(input, 'b@example.com{Enter}');
   await user.type(input, '{Backspace}');
   expect(useComposeStore.getState().session?.recipients.to).toEqual(['a@example.com']);
 });
@@ -75,8 +68,11 @@ it('treats a bare address and the same address with a display name as one recipi
   const user = userEvent.setup();
   renderField();
   const input = screen.getByRole('combobox', { name: 'To' });
-  await user.type(input, 'Priya Raman <priya@example.com>{Enter}');
-  await user.type(input, 'PRIYA@example.com{Enter}');
+  await user.click(input);
+  await user.paste('Priya Raman <priya@example.com>');
+  await user.keyboard('{Enter}');
+  await user.paste('PRIYA@example.com');
+  await user.keyboard('{Enter}');
   expect(useComposeStore.getState().session?.recipients.to).toEqual([
     'Priya Raman <priya@example.com>',
   ]);
@@ -85,9 +81,7 @@ it('treats a bare address and the same address with a display name as one recipi
 
 it('removes a chip via its labelled remove control', async () => {
   const user = userEvent.setup();
-  renderField();
-  const input = screen.getByRole('combobox', { name: 'To' });
-  await user.type(input, 'a@example.com{Enter}');
+  renderField(['a@example.com']);
   await user.click(screen.getByRole('button', { name: 'Remove a@example.com' }));
   expect(useComposeStore.getState().session?.recipients.to).toEqual([]);
 });
@@ -108,6 +102,22 @@ it('queries contact suggestions after two characters, debounced, and shows named
   expect(screen.getByText('marketing@example.com')).toBeInTheDocument();
 });
 
+async function openContactSuggestions(user: ReturnType<typeof userEvent.setup>) {
+  const input = screen.getByRole('combobox', { name: 'To' });
+  await user.click(input);
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(input, { target: { value: 'ma' } });
+    act(() => {
+      vi.advanceTimersToNextTimer();
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  await screen.findByText('Marta Oliveira');
+  return input;
+}
+
 it('selects a suggestion with Enter after arrowing to it, committing the recipient', async () => {
   const user = userEvent.setup();
   ipc.override('lookup_contacts', [
@@ -115,9 +125,7 @@ it('selects a suggestion with Enter after arrowing to it, committing the recipie
     { address: 'marcus.bell@example.com', displayName: 'Marcus Bell' },
   ]);
   renderField();
-  const input = screen.getByRole('combobox', { name: 'To' });
-  await user.type(input, 'ma');
-  await screen.findByText('Marta Oliveira');
+  await openContactSuggestions(user);
   await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
   await waitFor(() =>
     expect(useComposeStore.getState().session?.recipients.to).toEqual([
@@ -133,9 +141,7 @@ it('dismisses the suggestion popover on Escape without closing anything above it
     { address: 'marta.oliveira@example.com', displayName: 'Marta Oliveira' },
   ]);
   renderField();
-  const input = screen.getByRole('combobox', { name: 'To' });
-  await user.type(input, 'ma');
-  await screen.findByText('Marta Oliveira');
+  const input = await openContactSuggestions(user);
   await user.keyboard('{Escape}');
   await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
 
@@ -143,12 +149,7 @@ it('dismisses the suggestion popover on Escape without closing anything above it
 });
 
 it('reports the hidden count via the store as chips overflow three rows, driven by the ResizeObserver harness', async () => {
-  const user = userEvent.setup();
-  renderField();
-  const input = screen.getByRole('combobox', { name: 'To' });
-  for (const address of ['a@x.com', 'b@x.com', 'c@x.com', 'd@x.com', 'e@x.com']) {
-    await user.type(input, `${address}{Enter}`);
-  }
+  renderField(['a@x.com', 'b@x.com', 'c@x.com', 'd@x.com', 'e@x.com']);
   expect(useComposeStore.getState().session?.overflow.to).toBe(0);
 
   act(() => {
@@ -187,11 +188,7 @@ it('reports the hidden count via the store as chips overflow three rows, driven 
 
 it('re-shows every chip once the overflow control is activated', async () => {
   const user = userEvent.setup();
-  renderField();
-  const input = screen.getByRole('combobox', { name: 'To' });
-  for (const address of ['a@x.com', 'b@x.com']) {
-    await user.type(input, `${address}{Enter}`);
-  }
+  renderField(['a@x.com', 'b@x.com']);
   act(() => {
     window.__resizeObserverInstances__?.forEach((instance) =>
       instance.callback(
@@ -213,10 +210,7 @@ it('registers the Escape listener once while suggestions stay open across render
   ]);
   const addListener = vi.spyOn(window, 'addEventListener');
   renderField();
-  const input = screen.getByRole('combobox', { name: 'To' });
-  await user.type(input, 'ma');
-  await screen.findByText('Marta Oliveira');
-
+  await openContactSuggestions(user);
   await user.keyboard('{ArrowDown}{ArrowUp}{ArrowDown}');
 
   const escapeListenerRegistrations = addListener.mock.calls.filter(

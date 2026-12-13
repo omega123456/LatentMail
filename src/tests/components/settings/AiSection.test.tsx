@@ -5,6 +5,8 @@ import { AiSection } from '@/components/settings/AiSection';
 import { ipc } from '@/tests/ipc-mock';
 import { renderWithQueryClient } from '@/tests/render-with-query-client';
 
+const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
+
 it('renders one AI card for each configured account', async () => {
   ipc.override('read_ai_configs', [
     {
@@ -18,6 +20,8 @@ it('renders one AI card for each configured account', async () => {
       embeddingDimensions: null,
       hasApiKey: false,
       indexPaused: false,
+      thinkingEnabled: false,
+      contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     },
     {
       accountId: 'b',
@@ -30,6 +34,8 @@ it('renders one AI card for each configured account', async () => {
       embeddingDimensions: null,
       hasApiKey: false,
       indexPaused: false,
+      thinkingEnabled: false,
+      contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     },
   ]);
   renderWithQueryClient(<AiSection />);
@@ -51,6 +57,8 @@ it('allows every card to be collapsed after the default setup card opens', async
       embeddingDimensions: null,
       hasApiKey: false,
       indexPaused: false,
+      thinkingEnabled: false,
+      contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     },
   ]);
   renderWithQueryClient(<AiSection />);

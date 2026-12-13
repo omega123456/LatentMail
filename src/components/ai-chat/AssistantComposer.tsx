@@ -74,11 +74,11 @@ function ComposerStatusBar({
 }) {
   const counterTone = over
     ? 'font-bold text-error dark:text-dark-error'
-    : 'text-outline dark:text-dark-outline';
+    : 'text-on-surface-variant dark:text-dark-on-surface-variant';
   return (
     <div className="flex items-center gap-2">
-      <span className="text-label-sm font-normal text-outline dark:text-dark-outline">
-        {streaming ? 'Answering…' : 'Enter sends · Shift+Enter for a new line'}
+      <span className="font-mono text-label-sm font-normal text-on-surface-variant dark:text-dark-on-surface-variant">
+        {streaming ? 'Answering… · Esc stops' : 'Enter sends · Shift+Enter'}
       </span>
       <span
         data-testid="assistant-counter"
@@ -150,7 +150,6 @@ export function AssistantComposer({
         placeholder="Ask a question…"
         spellCheck
         rows={1}
-        disabled={streaming}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) =>

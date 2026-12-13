@@ -3,6 +3,7 @@ import { ipc } from '@/tests/ipc-mock';
 import { accountOne } from '@/tests/components/shell/app-shell-helpers';
 
 const AVAILABLE_MODEL_COUNT = 4;
+const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
 
 const aiConfig: AiConfig = {
   accountId: 'account-1',
@@ -15,6 +16,8 @@ const aiConfig: AiConfig = {
   embeddingDimensions: 768,
   hasApiKey: true,
   indexPaused: false,
+  thinkingEnabled: false,
+  contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
 };
 
 const aiStatus: AiIndexStatus = {

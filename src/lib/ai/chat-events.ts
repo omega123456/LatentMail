@@ -14,12 +14,45 @@ type ChatEventHandlers = {
 
 const CHAT_EVENT_HANDLERS: ChatEventHandlers = {
   started: (state, event) => state.adoptRequest(event.requestId),
-  delta: (state, event) => {
+  thinkingDelta: (state, event) => {
     state.adoptRequest(event.requestId);
-    state.appendDelta(event.text);
+    state.thinkingDelta(event);
   },
-  sources: (state, event) => state.setSources(event.sources, event.answer),
-  done: (state, event) => state.finish({ cancelled: event.cancelled, error: event.error }),
+  thinkingFinished: (state, event) => {
+    state.adoptRequest(event.requestId);
+    state.thinkingFinished(event);
+  },
+  textDelta: (state, event) => {
+    state.adoptRequest(event.requestId);
+    state.textDelta(event);
+  },
+  toolCallStarted: (state, event) => {
+    state.adoptRequest(event.requestId);
+    state.toolCallStarted(event);
+  },
+  toolCallFinished: (state, event) => {
+    state.adoptRequest(event.requestId);
+    state.toolCallFinished(event);
+  },
+  compactionStarted: (state, event) => {
+    state.adoptRequest(event.requestId);
+    state.compactionStarted(event);
+  },
+  compactionFinished: (state, event) => {
+    state.adoptRequest(event.requestId);
+    state.compactionFinished(event);
+  },
+  sources: (state, event) => {
+    state.adoptRequest(event.requestId);
+    state.setSources(event.sources);
+  },
+  done: (state, event) =>
+    state.finish({
+      outcome: event.outcome,
+      finalRound: event.finalRound,
+      errorKind: event.error?.kind ?? null,
+      errorMessage: null,
+    }),
 };
 
 function matchesActiveSession(state: AssistantStoreState, event: AiChatEvent): boolean {

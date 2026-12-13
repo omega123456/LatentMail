@@ -28,6 +28,8 @@
     "allow-list-ai-models",
     "allow-select-ai-chat-model",
     "allow-select-ai-embedding-model",
+    "allow-set-ai-thinking",
+    "allow-set-ai-context-window",
     "allow-read-ai-index-status",
     "allow-start-ai-index",
     "allow-cancel-ai-index",

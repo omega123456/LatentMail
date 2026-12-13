@@ -194,6 +194,13 @@ pub struct ReconciliationMessage {
     pub label_ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountMessageOverview {
+    pub message_count: i64,
+    pub oldest_sent_at: Option<i64>,
+    pub newest_sent_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InlinePart {
     pub content_id: String,

@@ -4,7 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension, Result, Statement};
 
 use super::message::message;
 use super::shared::{string_pair_row, ChunkedAccountQuery, ChunkedQuery};
-use crate::storage::{Message, MessageKey};
+use crate::storage::{AccountMessageOverview, Message, MessageKey};
 
 mod body;
 mod compose;
@@ -15,6 +15,8 @@ pub use membership::{LabelRowStatements, MembershipStatements, ReconciliationSta
 
 const DELETE_MESSAGE_RETURNING_THREAD: &str =
     "DELETE FROM messages WHERE account_id=?1 AND id=?2 RETURNING thread_id";
+
+const ACCOUNT_MESSAGE_OVERVIEW_SQL: &str = "SELECT (SELECT COUNT(*) FROM messages WHERE account_id=?1),(SELECT sent_at FROM messages WHERE account_id=?1 ORDER BY sent_at ASC LIMIT 1),(SELECT sent_at FROM messages WHERE account_id=?1 ORDER BY sent_at DESC LIMIT 1)";
 
 pub struct MessageRepository;
 
@@ -258,5 +260,20 @@ impl MessageRepository {
                 |row| row.get(0),
             )
             .optional()
+    }
+
+    pub fn account_overview(
+        connection: &Connection,
+        account_id: &str,
+    ) -> Result<AccountMessageOverview> {
+        connection
+            .prepare_cached(ACCOUNT_MESSAGE_OVERVIEW_SQL)?
+            .query_row([account_id], |row| {
+                Ok(AccountMessageOverview {
+                    message_count: row.get(0)?,
+                    oldest_sent_at: row.get(1)?,
+                    newest_sent_at: row.get(2)?,
+                })
+            })
     }
 }

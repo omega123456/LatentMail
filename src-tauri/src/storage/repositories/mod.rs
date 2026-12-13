@@ -19,16 +19,19 @@ pub use avatar_cache::{AvatarCacheOutcome, AvatarCacheRecord, AvatarCacheReposit
 pub use compose_draft_metadata::{ComposeDraftMetadata, ComposeDraftMetadataRepository};
 pub use label::{Label, LabelColor, LabelKey, LabelNameCheck, LabelNameError, LabelRepository};
 pub use message::{
-    truncate_body, ComposeMessageContext, ConversationBody, ConversationEntryScope,
-    ConversationMessage, HtmlPresence, InlinePart, InlinePartData, LabelMembershipChange, Message,
-    MessageBodyUpdate, MessageKey, MutationHistoryUpdate, RecipientRoles, RecipientRolesUpdate,
-    ReconciliationMessage, ThreadKey,
+    truncate_body, AccountMessageOverview, ComposeMessageContext, ConversationBody,
+    ConversationEntryScope, ConversationMessage, HtmlPresence, InlinePart, InlinePartData,
+    LabelMembershipChange, Message, MessageBodyUpdate, MessageKey, MutationHistoryUpdate,
+    RecipientRoles, RecipientRolesUpdate, ReconciliationMessage, ThreadKey,
 };
 pub use message_repository::{
     LabelRowStatements, MembershipStatements, MessageRepository, ReconciliationStatements,
 };
 pub use operation::{Operation, OperationRepository, TerminalOutcome};
-pub use search::{SearchCountQuery, SearchPageQuery, SearchRepository};
+pub use search::{
+    MessageSearchPageQuery, MessageSearchRow, MessageSearchSort, SearchCountQuery, SearchPageQuery,
+    SearchRepository,
+};
 pub use setting::{SettingEntry, SettingRepository};
 pub use thread::{
     Thread, ThreadIdentity, ThreadListRow, ThreadPageCursor, ThreadPageQuery, ThreadRepository,

@@ -104,6 +104,12 @@ impl ThreadRepository {
         connection.query_row("SELECT account_id,id,subject,participants,latest_at,message_count,is_unread,is_starred,has_attachments,has_draft,sender_identity,recipient_identity FROM threads WHERE account_id=?1 AND id=?2", params![account_id,id], thread).optional()
     }
 
+    pub fn count_for_account(connection: &Connection, account_id: &str) -> Result<i64> {
+        connection
+            .prepare_cached("SELECT COUNT(*) FROM threads WHERE account_id=?1")?
+            .query_row([account_id], |row| row.get(0))
+    }
+
     pub fn recompute(connection: &Connection, account_id: &str, thread_id: &str) -> Result<()> {
         let mut statement = connection.prepare(
             "SELECT m.sender,m.subject,m.sent_at,m.has_attachments,m.is_unread,m.is_starred,

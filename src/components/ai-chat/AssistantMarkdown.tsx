@@ -1,11 +1,14 @@
 import Markdown, { RuleType, type MarkdownToJSX } from 'markdown-to-jsx';
-import { Fragment, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { invoke } from '@/lib/ipc/commands';
 
 const CITATION_PATTERN = /(\[\d+\])/;
+const CITATION_NUMBER_PATTERN = /^\[(\d+)\]$/;
 
 const citationClassName =
   'align-super font-mono text-label-sm not-italic text-primary dark:text-dark-primary';
+
+const EMPTY_REFERENCES: ReadonlySet<number> = new Set();
 
 function ExternalLink({ href, children }: { href?: string; children?: ReactNode }) {
   const openInBrowser = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -49,40 +52,54 @@ const overrides = {
   img: { component: ImageAltText },
 };
 
-function renderWithCitations(text: string, key: string | number | undefined): ReactNode {
+function renderWithCitations(
+  text: string,
+  key: string | number | undefined,
+  knownReferences: ReadonlySet<number>,
+): ReactNode {
   const segments = text.split(CITATION_PATTERN);
   return (
     <Fragment key={key}>
-      {segments.map((segment, index) =>
-        CITATION_PATTERN.test(segment) ? (
-          <cite key={index} className={citationClassName}>
-            {segment}
-          </cite>
-        ) : (
-          segment
-        ),
-      )}
+      {segments.map((segment, index) => {
+        const match = CITATION_NUMBER_PATTERN.exec(segment);
+        if (match !== null && knownReferences.has(Number(match[1]))) {
+          return (
+            <cite key={index} className={citationClassName}>
+              {segment}
+            </cite>
+          );
+        }
+        return segment;
+      })}
     </Fragment>
   );
 }
 
 type RenderRuleArgs = Parameters<NonNullable<MarkdownToJSX.Options['renderRule']>>;
 
-const renderRule: MarkdownToJSX.Options['renderRule'] = (...ruleArgs: RenderRuleArgs) => {
-  const [next, node, , state] = ruleArgs;
-  if (node.type !== RuleType.text) return next();
-  if (!CITATION_PATTERN.test(node.text)) return next();
-  return renderWithCitations(node.text, state.key);
-};
+function createMarkdownOptions(knownReferences: ReadonlySet<number>): MarkdownToJSX.Options {
+  const renderRule: MarkdownToJSX.Options['renderRule'] = (...ruleArgs: RenderRuleArgs) => {
+    const [next, node, , state] = ruleArgs;
+    if (node.type !== RuleType.text) return next();
+    if (!CITATION_PATTERN.test(node.text)) return next();
+    return renderWithCitations(node.text, state.key, knownReferences);
+  };
+  return {
+    overrides: overrides,
+    forceBlock: true,
+    disableParsingRawHTML: true,
+    renderRule: renderRule,
+  };
+}
 
-const options: MarkdownToJSX.Options = {
-  overrides: overrides,
-  forceBlock: true,
-  disableParsingRawHTML: true,
-  renderRule: renderRule,
-};
-
-export function AssistantMarkdown({ text }: { text: string }) {
+export function AssistantMarkdown({
+  text,
+  knownReferences = EMPTY_REFERENCES,
+}: {
+  text: string;
+  knownReferences?: ReadonlySet<number>;
+}) {
+  const options = useMemo(() => createMarkdownOptions(knownReferences), [knownReferences]);
   return (
     <div className="text-body-sm text-on-surface dark:text-dark-on-surface">
       <Markdown options={options}>{text}</Markdown>

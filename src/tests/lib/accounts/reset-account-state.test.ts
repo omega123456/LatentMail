@@ -74,36 +74,51 @@ describe('clearStateForRemovedAccount', () => {
   });
 });
 
+function activeAssistantMessages() {
+  return [
+    {
+      id: 'user-1',
+      role: 'user' as const,
+      text: 'Which invoices are unpaid?',
+      parts: [],
+      outcome: 'complete' as const,
+      errorKind: null,
+      errorMessage: null,
+      sources: [],
+      finalRound: null,
+      streaming: false,
+      createdAt: 0,
+    },
+    {
+      id: 'assistant-1',
+      role: 'assistant' as const,
+      text: 'One is',
+      parts: [],
+      outcome: 'streaming' as const,
+      errorKind: null,
+      errorMessage: null,
+      sources: [],
+      finalRound: null,
+      streaming: true,
+      createdAt: 0,
+    },
+  ];
+}
+
 describe('clearStateForRemovedAccount — the assistant session', () => {
   beforeEach(() => {
     useAssistantStore.setState({
       sessionId: 'session-1',
       accountId: 'account-1',
-      messages: [
-        {
-          id: 'user-1',
-          role: 'user',
-          text: 'Which invoices are unpaid?',
-          error: null,
-          sources: [],
-          streaming: false,
-          createdAt: 0,
-        },
-        {
-          id: 'assistant-1',
-          role: 'assistant',
-          text: 'One is',
-          error: null,
-          sources: [],
-          streaming: true,
-          createdAt: 0,
-        },
-      ],
+      messages: activeAssistantMessages(),
       activeRequestId: 'request-1',
       cancelPending: false,
       draft: 'half typed',
       historyCursor: null,
       displacedDraft: null,
+      knownReferences: [],
+      disclosureOverrides: {},
+      followBottom: true,
     });
   });
 

@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use latentmail_lib::{
+    ai::{harness::references::AssignedReference, tools::DisplayedReferences},
     queue::{Executor, QueueError, QueueEventSink, QueueOperation},
     storage::{Account, HtmlPresence, LabelRepository, Message, Storage},
     sync::{noop_event_sink, SyncEngine, SyncEngineDeps, WorkRegistry},
@@ -137,4 +138,10 @@ pub fn set_env(key: &str, value: impl AsRef<std::ffi::OsStr>) {
 
 pub fn remove_env(key: &str) {
     unsafe { std::env::remove_var(key) }
+}
+
+pub fn displayed_reference(assigned: AssignedReference) -> DisplayedReferences {
+    let mut displayed = DisplayedReferences::default();
+    displayed.record(assigned);
+    displayed
 }

@@ -62,7 +62,7 @@ pub struct StageAttachmentIntoDraftRequest {
     pub owner: String,
 }
 
-async fn ensure_cached<R: Runtime>(
+pub(crate) async fn ensure_cached<R: Runtime>(
     services: &AppServices<'_, R>,
     key: &AttachmentKey,
 ) -> Result<CachedAttachment, String> {
@@ -111,7 +111,7 @@ async fn ensure_cached<R: Runtime>(
     }
 }
 
-async fn read_cached_bytes(cached: CachedAttachment) -> Result<Vec<u8>, String> {
+pub(crate) async fn read_cached_bytes(cached: CachedAttachment) -> Result<Vec<u8>, String> {
     tokio::task::spawn_blocking(move || std::fs::read(cached.cache_path))
         .await
         .map_err(|error| error.to_string())?

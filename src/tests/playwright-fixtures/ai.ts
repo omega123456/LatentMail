@@ -1,5 +1,7 @@
 import type { IpcCommandMap } from '@/lib/types/ipc';
 
+const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
+
 export const playwrightAiConfigs = [
   {
     accountId: 'mail-account',
@@ -12,6 +14,8 @@ export const playwrightAiConfigs = [
     embeddingDimensions: 768,
     hasApiKey: false,
     indexPaused: false,
+    thinkingEnabled: true,
+    contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
   },
   {
     accountId: 'reauth-account',
@@ -24,6 +28,8 @@ export const playwrightAiConfigs = [
     embeddingDimensions: 1536,
     hasApiKey: true,
     indexPaused: false,
+    thinkingEnabled: false,
+    contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
   },
 ] satisfies IpcCommandMap['read_ai_configs']['result'];
 

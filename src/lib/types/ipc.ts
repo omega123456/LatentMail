@@ -79,12 +79,19 @@ export interface IpcCommandMap {
   list_ai_models: { args: { accountId: string }; result: AiModel[] };
   select_ai_chat_model: { args: { accountId: string; model: string | null }; result: void };
   select_ai_embedding_model: { args: { accountId: string; model: string }; result: void };
+  set_ai_thinking: { args: { accountId: string; enabled: boolean }; result: void };
+  set_ai_context_window: { args: { accountId: string; tokens: number }; result: void };
   read_ai_index_status: { args: Record<string, never>; result: AiIndexStatus[] };
   start_ai_index: { args: { accountId: string }; result: void };
   cancel_ai_index: { args: { accountId: string }; result: void };
   rebuild_ai_index: { args: { accountId: string }; result: void };
   start_ai_chat: {
-    args: { accountId: string; sessionId: string; question: string };
+    args: {
+      accountId: string;
+      sessionId: string;
+      question: string;
+      openThreadId: string | null;
+    };
     result: string;
   };
   cancel_ai_chat: { args: { requestId: string }; result: boolean };

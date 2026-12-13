@@ -5,6 +5,11 @@ use rusqlite::{params, Connection, Result};
 
 use crate::storage::addresses::{self, Mailbox};
 
+const LOOKUP_BY_NAME: &str =
+    "SELECT account_id,address,display_name,frequency,last_seen_at FROM contacts INDEXED BY contacts_lookup
+     WHERE account_id=?1 AND (address LIKE ?2 ESCAPE '\\' OR display_name LIKE ?3 ESCAPE '\\')
+     ORDER BY frequency DESC,last_seen_at DESC,address ASC LIMIT 10";
+
 const UPSERT_CONTACT: &str =
     "INSERT INTO contacts (account_id,address,display_name,frequency,last_seen_at) VALUES (?1,?2,?3,?4,?5)
      ON CONFLICT(account_id,address) DO UPDATE SET
@@ -114,16 +119,46 @@ pub fn lookup(connection: &Connection, account_id: &str, prefix: &str) -> Result
          ORDER BY frequency DESC,last_seen_at DESC,address ASC LIMIT 10",
     )?;
     statement
-        .query_map(params![account_id, prefix], |row| {
-            Ok(Contact {
-                account_id: row.get(0)?,
-                address: row.get(1)?,
-                display_name: row.get(2)?,
-                frequency: row.get(3)?,
-                last_seen_at: row.get(4)?,
-            })
-        })?
+        .query_map(params![account_id, prefix], contact_from_row)?
         .collect()
+}
+
+pub fn lookup_by_name(
+    connection: &Connection,
+    account_id: &str,
+    fragment: &str,
+) -> Result<Vec<Contact>> {
+    let escaped = escape_like(&fragment.trim().to_ascii_lowercase());
+    let address_prefix = format!("{escaped}%");
+    let display_substring = format!("%{escaped}%");
+    let mut statement = connection.prepare_cached(LOOKUP_BY_NAME)?;
+    statement
+        .query_map(
+            params![account_id, address_prefix, display_substring],
+            contact_from_row,
+        )?
+        .collect()
+}
+
+fn contact_from_row(row: &rusqlite::Row<'_>) -> Result<Contact> {
+    Ok(Contact {
+        account_id: row.get(0)?,
+        address: row.get(1)?,
+        display_name: row.get(2)?,
+        frequency: row.get(3)?,
+        last_seen_at: row.get(4)?,
+    })
+}
+
+fn escape_like(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 fn learnable_mailbox(mailbox: &str) -> Option<Mailbox> {

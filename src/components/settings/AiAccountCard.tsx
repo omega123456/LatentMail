@@ -3,6 +3,7 @@ import { Avatar, AVATAR_SIZE } from '@/components/shared/Avatar';
 import type { AiConfig, AiIndexStatus } from '@/lib/types/ipc';
 import { invoke } from '@/lib/ipc/commands';
 import { SettingSwitch } from './GeneralSection';
+import { AiAssistantSection } from './AiAssistantSection';
 import { AiConnectionSection } from './AiConnectionSection';
 import { AiModelsSection } from './AiModelsSection';
 import { AiIndexSection } from './AiIndexSection';
@@ -52,6 +53,13 @@ function ExpandedAccountBody({
         embeddingModel={config.embeddingModel}
         embeddingDimensions={config.embeddingDimensions}
         indexStatus={status}
+        onChanged={onChanged}
+      />
+      <AiAssistantSection
+        accountId={config.accountId}
+        accountEmail={config.email}
+        thinkingEnabled={config.thinkingEnabled}
+        contextWindowTokens={config.contextWindowTokens}
         onChanged={onChanged}
       />
       {config.embeddingModel && <AiIndexSection accountId={config.accountId} status={status} />}

@@ -241,7 +241,7 @@ async fn fetch_and_stage_body(
     })
 }
 
-pub(super) async fn run_fetch_message_body<R: Runtime>(
+pub(crate) async fn run_fetch_message_body<R: Runtime>(
     services: AppServices<'_, R>,
     request: AccountMessageRequest,
 ) -> Result<(), String> {

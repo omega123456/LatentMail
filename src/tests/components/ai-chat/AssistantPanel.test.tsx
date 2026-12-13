@@ -14,6 +14,7 @@ import { captureConsole } from '@/tests/console';
 const AVAILABLE_MODEL_COUNT = 4;
 const CLOSE_REQUESTS = 2;
 const QUESTION_AND_ANSWER = 2;
+const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
 
 const config = (overrides: Partial<AiConfig> = {}): AiConfig => ({
   accountId: 'account-1',
@@ -26,6 +27,8 @@ const config = (overrides: Partial<AiConfig> = {}): AiConfig => ({
   embeddingDimensions: 768,
   hasApiKey: true,
   indexPaused: false,
+  thinkingEnabled: false,
+  contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
   ...overrides,
 });
 
@@ -64,6 +67,7 @@ function renderPanel(onClose = vi.fn(), onOpenAiSettings = vi.fn()) {
 
 beforeEach(() => {
   act(() => {
+    useSelectionStore.setState({ activeThreadId: null });
     useAssistantStore.setState({
       sessionId: 'session-1',
       accountId: null,
@@ -73,47 +77,53 @@ beforeEach(() => {
       draft: '',
       historyCursor: null,
       displacedDraft: null,
+      knownReferences: [],
+      disclosureOverrides: {},
+      followBottom: true,
     });
   });
 });
 
-it('maps every readiness gap onto its own cause', () => {
-  expect(unavailableCause(undefined, undefined, true)).toBe('disabled');
-  expect(unavailableCause(config({ enabled: false }), status(), true)).toBe('disabled');
-  expect(unavailableCause(config({ baseUrl: null }), status(), true)).toBe('noApiRoot');
-  expect(unavailableCause(config({ chatModel: null }), status(), true)).toBe('noChatModel');
-  expect(unavailableCause(config(), status({ state: 'needsRebuild' }), true)).toBe('needsRebuild');
-  expect(unavailableCause(config(), status({ state: 'building' }), true)).toBe('indexNotReady');
-  expect(unavailableCause(config(), status({ state: 'partial' }), false)).toBe('unreachable');
-  expect(unavailableCause(config(), status(), true)).toBeNull();
+it('maps readiness gaps without blocking on index status', () => {
+  expect(unavailableCause(undefined, true)).toBe('disabled');
+  expect(unavailableCause(config({ enabled: false }), true)).toBe('disabled');
+  expect(unavailableCause(config({ baseUrl: null }), true)).toBe('noApiRoot');
+  expect(unavailableCause(config({ chatModel: null }), true)).toBe('noChatModel');
+  expect(unavailableCause(config(), false)).toBe('unreachable');
+  expect(unavailableCause(config(), true)).toBeNull();
 });
 
-it('opens ready, focuses the prompt, and offers the example questions', async () => {
-  ready();
-  renderPanel();
+it('opens ready even without a semantic index, focuses the prompt, and shows the non-blocking hint', async () => {
+  const user = userEvent.setup();
+  ipc.override('read_ai_configs', [config({ embeddingModel: null })]);
+  ipc.override('read_ai_index_status', []);
+  ipc.override('test_ai_connection', AVAILABLE_MODEL_COUNT);
+  const { onOpenAiSettings } = renderPanel();
   expect(await screen.findByRole('button', { name: 'New chat' })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByLabelText('Ask a question')).toHaveFocus());
-  expect(screen.getByText('Ask about your inbox')).toBeInTheDocument();
-  expect(useAssistantStore.getState().accountId).toBe('account-1');
+  expect(
+    screen.getByText('Semantic search is off. Start the index in AI settings to turn it on.'),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Open AI settings' }));
+  expect(onOpenAiSettings).toHaveBeenCalledTimes(1);
 });
 
-it('asks the example question that was activated', async () => {
+it('asks the context-aware example question and passes openThreadId', async () => {
   const user = userEvent.setup();
   ready();
   const start = vi.fn(() => 'request-1');
   ipc.override('start_ai_chat', start);
   renderPanel();
-  await user.click(
-    await screen.findByRole('button', { name: 'Find emails about budget or finance' }),
-  );
+  await user.click(await screen.findByRole('button', { name: 'Find the latest invoice' }));
   await waitFor(() =>
     expect(start).toHaveBeenCalledWith({
       accountId: 'account-1',
       sessionId: useAssistantStore.getState().sessionId,
-      question: 'Find emails about budget or finance',
+      question: 'Find the latest invoice',
+      openThreadId: null,
     }),
   );
-  expect(screen.getByRole('log')).toHaveTextContent('Find emails about budget or finance');
+  expect(screen.getByRole('log')).toHaveTextContent('Find the latest invoice');
 });
 
 it('hides New chat and the composer while the account is unavailable', async () => {
@@ -140,16 +150,28 @@ it('reports an unreachable provider from the polled connection query', async () 
   );
 });
 
-it('closes from the header control and from Escape without letting Escape escape', async () => {
+it('stops a running answer on the first Escape and closes the panel on the second Escape', async () => {
   const user = userEvent.setup();
   ready();
+  const cancel = vi.fn(() => true);
+  ipc.override('start_ai_chat', 'request-1');
+  ipc.override('cancel_ai_chat', cancel);
   const { onClose } = renderPanel();
   const windowEscape = vi.fn();
   window.addEventListener('keydown', windowEscape);
-  await user.click(await screen.findByRole('button', { name: 'Close panel' }));
-  expect(onClose).toHaveBeenCalledTimes(1);
+
+  await user.click(await screen.findByRole('button', { name: 'Find the latest invoice' }));
+  await waitFor(() => expect(useAssistantStore.getState().activeRequestId).toBe('request-1'));
+
   screen.getByLabelText('Ask a question').focus();
   await user.keyboard('{Escape}');
+  expect(cancel).toHaveBeenCalledWith({ requestId: 'request-1' });
+  expect(onClose).not.toHaveBeenCalled();
+
+  await user.keyboard('{Escape}');
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  await user.click(screen.getByRole('button', { name: 'Close panel' }));
   expect(onClose).toHaveBeenCalledTimes(CLOSE_REQUESTS);
   expect(windowEscape).not.toHaveBeenCalled();
   window.removeEventListener('keydown', windowEscape);
@@ -168,15 +190,19 @@ it('opens a cited email in the reading pane and touches nothing else', async () 
   await screen.findByRole('button', { name: 'New chat' });
   act(() =>
     useAssistantStore.setState({
+      knownReferences: [1],
       messages: [
         {
           id: 'assistant-1',
           role: 'assistant',
           text: 'One is outstanding [1].',
-          error: null,
+          parts: [],
+          outcome: 'complete',
+          errorKind: null,
+          errorMessage: null,
           sources: [
             {
-              number: 1,
+              reference: 1,
               senderName: 'AutoCare Garage',
               senderAddress: 'billing@autocare.example',
               subject: 'Invoice #40218',
@@ -185,6 +211,7 @@ it('opens a cited email in the reading pane and touches nothing else', async () 
               threadId: 'thread-9',
             },
           ],
+          finalRound: 1,
           streaming: false,
           createdAt: 0,
         },
@@ -207,7 +234,7 @@ it('clears the transcript on New chat', async () => {
   ready();
   ipc.override('start_ai_chat', 'request-1');
   renderPanel();
-  await user.click(await screen.findByRole('button', { name: 'Who emailed me most recently?' }));
+  await user.click(await screen.findByRole('button', { name: 'Who emailed me most this month?' }));
   await waitFor(() =>
     expect(useAssistantStore.getState().messages).toHaveLength(QUESTION_AND_ANSWER),
   );

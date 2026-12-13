@@ -43,7 +43,7 @@ export const settingsScenarios: ScreenshotScenario[] = [
       await page.getByTestId('sidebar-slot').getByRole('button', { name: 'Settings' }).click();
       await page.getByRole('button', { name: 'AI', exact: true }).click();
       await page.getByRole('button', { name: /Personal/ }).click();
-      await page.setViewportSize({ width: 1280, height: 1400 });
+      await page.setViewportSize({ width: 1280, height: 1700 });
       await screenshot(page, page.getByTestId('settings-ai-section'), 'settings-ai-section', theme);
     },
   },

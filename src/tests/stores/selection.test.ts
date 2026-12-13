@@ -81,14 +81,18 @@ describe('notification flash selection', () => {
   });
 });
 
-describe('selection store — the assistant session follows the active account', () => {
-  const streamingMessages = () => [
+function assistantStreamingMessages() {
+  return [
     {
       id: 'user-1',
       role: 'user' as const,
       text: 'Which invoices are unpaid?',
-      error: null,
+      parts: [],
+      outcome: 'complete' as const,
+      errorKind: null,
+      errorMessage: null,
       sources: [],
+      finalRound: null,
       streaming: false,
       createdAt: 0,
     },
@@ -96,23 +100,32 @@ describe('selection store — the assistant session follows the active account',
       id: 'assistant-1',
       role: 'assistant' as const,
       text: 'One is',
-      error: null,
+      parts: [],
+      outcome: 'streaming' as const,
+      errorKind: null,
+      errorMessage: null,
       sources: [],
+      finalRound: null,
       streaming: true,
       createdAt: 0,
     },
   ];
+}
 
+describe('selection store — the assistant session follows the active account', () => {
   beforeEach(() => {
     useAssistantStore.setState({
       sessionId: 'session-1',
       accountId: 'account-1',
-      messages: streamingMessages(),
+      messages: assistantStreamingMessages(),
       activeRequestId: 'request-1',
       cancelPending: false,
       draft: 'half typed',
       historyCursor: null,
       displacedDraft: null,
+      knownReferences: [],
+      disclosureOverrides: {},
+      followBottom: true,
     });
   });
 

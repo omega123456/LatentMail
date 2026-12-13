@@ -5,28 +5,32 @@ pub mod reconcile_staging;
 mod repositories;
 pub mod retrieval;
 
-pub use ai_config::{AccountAiConfig, AccountAiConfigRepository, EmbeddingModelSpec};
+pub use ai_config::{
+    AccountAiConfig, AccountAiConfigRepository, EmbeddingModelSpec, DEFAULT_CONTEXT_WINDOW_TOKENS,
+    MAX_CONTEXT_WINDOW_TOKENS, MIN_CONTEXT_WINDOW_TOKENS,
+};
 pub use embeddings::{
     EmbeddingBacklog, EmbeddingCounts, EmbeddingRepository, MessageEmbedding, NearestPassage,
     NearestQuery,
 };
 pub use reconcile_staging::{StagedIds, StagedLabelIds, StagingCounts};
 pub use repositories::{
-    truncate_body, Account, AccountRepository, Attachment, AttachmentRepository,
-    AvatarCacheOutcome, AvatarCacheRecord, AvatarCacheRepository, ComposeDraftMetadata,
-    ComposeDraftMetadataRepository, ComposeMessageContext, ConversationBody,
+    truncate_body, Account, AccountMessageOverview, AccountRepository, Attachment,
+    AttachmentRepository, AvatarCacheOutcome, AvatarCacheRecord, AvatarCacheRepository,
+    ComposeDraftMetadata, ComposeDraftMetadataRepository, ComposeMessageContext, ConversationBody,
     ConversationEntryScope, ConversationMessage, HtmlPresence, InlinePart, InlinePartData, Label,
     LabelColor, LabelKey, LabelMembershipChange, LabelNameCheck, LabelNameError, LabelRepository,
     LabelRowStatements, MembershipStatements, Message, MessageBodyUpdate, MessageKey,
-    MessageRepository, MutationHistoryUpdate, Operation, OperationRepository, RecipientRoles,
-    RecipientRolesUpdate, ReconciliationMessage, ReconciliationStatements, SearchCountQuery,
-    SearchPageQuery, SearchRepository, SettingEntry, SettingRepository, TerminalOutcome, Thread,
-    ThreadIdentity, ThreadKey, ThreadListRow, ThreadPageCursor, ThreadPageQuery, ThreadRepository,
-    TraversalCursor, TraversalCursorRepository, TraversalKind,
+    MessageRepository, MessageSearchPageQuery, MessageSearchRow, MessageSearchSort,
+    MutationHistoryUpdate, Operation, OperationRepository, RecipientRoles, RecipientRolesUpdate,
+    ReconciliationMessage, ReconciliationStatements, SearchCountQuery, SearchPageQuery,
+    SearchRepository, SettingEntry, SettingRepository, TerminalOutcome, Thread, ThreadIdentity,
+    ThreadKey, ThreadListRow, ThreadPageCursor, ThreadPageQuery, ThreadRepository, TraversalCursor,
+    TraversalCursorRepository, TraversalKind,
 };
 pub use retrieval::{
-    CandidatePassage, CandidateQuery, LexicalQuery, PassageSource, RecencyQuery, RetrievalFilters,
-    RetrievalRepository,
+    passage_body, similarity_from_distance, CandidatePassage, CandidateQuery, PassageSource,
+    RetrievalFilters, RetrievalRepository, CANDIDATE_BUDGET, SIMILARITY_FLOOR,
 };
 
 use std::{

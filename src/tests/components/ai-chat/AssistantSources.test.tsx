@@ -8,9 +8,11 @@ import type { AiChatSource } from '@/lib/types/ipc';
 const SOURCE_COUNT = 2;
 const ACTIVATIONS = 3;
 const YEARS_AGO = 2;
+const REF_FIVE = 5;
+const REF_TWELVE = 12;
 
 const source = (overrides: Partial<AiChatSource> = {}): AiChatSource => ({
-  number: 1,
+  reference: REF_FIVE,
   senderName: 'Dan Okonjo',
   senderAddress: 'dan@northgate.co',
   subject: 'Re: venue change for Thursday',
@@ -26,25 +28,24 @@ describe('AssistantSources', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('renders one activatable card per cited email with its number, sender and subject', async () => {
+  it('sorts cards by reference, shows Sources · N label, and activates on click or keyboard', async () => {
     const user = userEvent.setup();
     const onActivate = vi.fn();
-    const cited = source();
-    render(
-      <AssistantSources
-        sources={[cited, source({ number: 2, messageId: 'message-2', senderName: '' })]}
-        onActivate={onActivate}
-      />,
-    );
+    const first = source({ reference: REF_FIVE });
+    const second = source({ reference: REF_TWELVE, messageId: 'message-2', senderName: '' });
+    render(<AssistantSources sources={[second, first]} onActivate={onActivate} />);
+
+    expect(screen.getByText('Sources · 2')).toBeInTheDocument();
     const cards = screen.getAllByRole('button');
     expect(cards).toHaveLength(SOURCE_COUNT);
-    expect(cards[0]).toHaveTextContent('1');
+    expect(cards[0]).toHaveTextContent('5');
     expect(cards[0]).toHaveTextContent('Dan Okonjo');
+    expect(cards[1]).toHaveTextContent('12');
     expect(cards[1]).toHaveTextContent('dan@northgate.co');
     expect(screen.getAllByTitle('Re: venue change for Thursday')).toHaveLength(SOURCE_COUNT);
 
     await user.click(cards[0]);
-    expect(onActivate).toHaveBeenCalledWith(cited);
+    expect(onActivate).toHaveBeenCalledWith(first);
     cards[1].focus();
     await user.keyboard('{Enter}');
     await user.keyboard(' ');
@@ -57,8 +58,8 @@ describe('AssistantSources', () => {
     render(
       <AssistantSources
         sources={[
-          source({ sentAtMillis: getTime(now) }),
-          source({ number: 2, sentAtMillis: older }),
+          source({ reference: 1, sentAtMillis: getTime(now) }),
+          source({ reference: SOURCE_COUNT, sentAtMillis: older }),
         ]}
         onActivate={vi.fn()}
       />,

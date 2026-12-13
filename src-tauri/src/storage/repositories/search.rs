@@ -1,9 +1,35 @@
 use rusqlite::{types::Value, Connection, Result};
 
+use super::message::message;
 use super::shared::SqlClause;
 use super::thread::thread;
 use super::thread_listing::{enrich_thread_rows, ThreadEnrichmentScope, THREAD_LIST_COLUMNS};
-use crate::storage::{ThreadListRow, ThreadPageCursor};
+use crate::storage::{Message, MessageRepository, ThreadListRow, ThreadPageCursor};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MessageSearchSort {
+    #[default]
+    Newest,
+    Oldest,
+}
+
+pub struct MessageSearchPageQuery<'a> {
+    pub account_id: &'a str,
+    pub parsed: &'a crate::search::query::ParsedQuery,
+    pub scope: &'a crate::search::scope::ScopeFilter,
+    pub sort: MessageSearchSort,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageSearchRow {
+    pub message: Message,
+    pub label_ids: Vec<String>,
+    pub attachment_count: i64,
+}
+
+const MESSAGE_SEARCH_COLUMNS: &str = "m.account_id,m.id,m.thread_id,m.rfc_message_id,m.sender,m.recipients,m.subject,m.sent_at,m.snippet,m.html_body,m.plain_body,m.has_attachments,m.is_unread,m.is_starred,m.history_id,m.truncated_body,m.html_presence,(SELECT COUNT(*) FROM message_attachments a WHERE a.account_id=m.account_id AND a.message_id=m.id)";
 
 pub struct SearchPageQuery<'a> {
     pub account_id: &'a str,
@@ -74,6 +100,96 @@ impl SearchRepository {
         statement.query_row(rusqlite::params_from_iter(clause.values.iter()), |row| {
             row.get(0)
         })
+    }
+
+    pub fn search_messages(
+        connection: &Connection,
+        query: MessageSearchPageQuery<'_>,
+    ) -> Result<Vec<MessageSearchRow>> {
+        let clause = message_search_sql(&query);
+        let mut statement = connection.prepare_cached(&clause.sql)?;
+        let mut rows = statement
+            .query_map(rusqlite::params_from_iter(clause.values.iter()), |row| {
+                Ok(MessageSearchRow {
+                    message: message(row)?,
+                    label_ids: Vec::new(),
+                    attachment_count: row.get(17)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+        if rows.is_empty() {
+            return Ok(rows);
+        }
+        attach_message_labels(connection, query.account_id, &mut rows)?;
+        Ok(rows)
+    }
+
+    pub fn count_messages(connection: &Connection, query: SearchCountQuery<'_>) -> Result<i64> {
+        let clause = search_predicate_sql(&query);
+        let select_from = message_search_count_select_from(query.parsed.has_text_term);
+        let sql = [select_from, clause.sql.as_str()].concat();
+        let mut statement = connection.prepare_cached(&sql)?;
+        statement.query_row(rusqlite::params_from_iter(clause.values.iter()), |row| {
+            row.get(0)
+        })
+    }
+}
+
+fn attach_message_labels(
+    connection: &Connection,
+    account_id: &str,
+    rows: &mut [MessageSearchRow],
+) -> Result<()> {
+    let message_ids: Vec<String> = rows.iter().map(|row| row.message.id.clone()).collect();
+    let mut membership = MessageRepository::label_ids_by_message(connection, account_id, &message_ids)?;
+    for row in rows {
+        let Some(labels) = membership.remove(&row.message.id) else {
+            continue;
+        };
+        let mut sorted: Vec<String> = labels.into_iter().collect();
+        sorted.sort();
+        row.label_ids = sorted;
+    }
+    Ok(())
+}
+
+fn message_search_select_from(has_text_term: bool) -> &'static str {
+    if has_text_term {
+        return " FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid WHERE ";
+    }
+    " FROM messages m WHERE "
+}
+
+fn message_search_count_select_from(has_text_term: bool) -> &'static str {
+    if has_text_term {
+        return "SELECT COUNT(*) FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid WHERE ";
+    }
+    "SELECT COUNT(*) FROM messages m WHERE "
+}
+
+fn message_search_order_sql(sort: MessageSearchSort) -> &'static str {
+    match sort {
+        MessageSearchSort::Newest => " ORDER BY m.sent_at DESC,m.seq DESC LIMIT ? OFFSET ?",
+        MessageSearchSort::Oldest => " ORDER BY m.sent_at ASC,m.seq ASC LIMIT ? OFFSET ?",
+    }
+}
+
+fn message_search_sql(query: &MessageSearchPageQuery<'_>) -> SqlClause {
+    let mut predicate = search_predicate_sql(&SearchCountQuery {
+        account_id: query.account_id,
+        parsed: query.parsed,
+        scope: query.scope,
+    });
+    predicate.values.push(Value::Integer(query.limit));
+    predicate.values.push(Value::Integer(query.offset));
+    let mut sql = String::from("SELECT ");
+    sql.push_str(MESSAGE_SEARCH_COLUMNS);
+    sql.push_str(message_search_select_from(query.parsed.has_text_term));
+    sql.push_str(&predicate.sql);
+    sql.push_str(message_search_order_sql(query.sort));
+    SqlClause {
+        sql: sql,
+        values: predicate.values,
     }
 }
 

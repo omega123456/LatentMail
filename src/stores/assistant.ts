@@ -1,9 +1,21 @@
 import { create } from 'zustand';
 import { invoke } from '@/lib/ipc/commands';
-import type { AiChatSource } from '@/lib/types/ipc';
+import type { AiChatErrorKind, AiChatEvent, AiChatOutcome, AiChatSource } from '@/lib/types/ipc';
+import { useSelectionStore } from './selection';
 import {
-  appendAssistantDelta,
+  toggleDisclosureOverride,
+  type AssistantMessagePart,
+  type AssistantOutcome,
+} from './assistant/parts';
+import {
+  applyAssistantCompactionFinished,
+  applyAssistantCompactionStarted,
   applyAssistantSources,
+  applyAssistantTextDelta,
+  applyAssistantThinkingDelta,
+  applyAssistantThinkingFinished,
+  applyAssistantToolCallFinished,
+  applyAssistantToolCallStarted,
   beginAssistantExchange,
   createEmptyAssistantSession,
   finishAssistantExchange,
@@ -20,26 +32,51 @@ export type AssistantMessage = {
   id: string;
   role: AssistantRole;
   text: string;
-  error: string | null;
+  parts: AssistantMessagePart[];
+  outcome: AssistantOutcome;
+  errorKind: AiChatErrorKind | null;
+  errorMessage: string | null;
   sources: AiChatSource[];
+  finalRound: number | null;
   streaming: boolean;
   createdAt: number;
 };
 
+type AssistantFinishPayload = {
+  outcome: AiChatOutcome;
+  finalRound: number | null;
+  errorKind: AiChatErrorKind | null;
+  errorMessage?: string | null;
+};
+
 type AssistantState = AssistantData & {
   setDraft: (draft: string) => void;
+  setFollowBottom: (followBottom: boolean) => void;
+  toggleDisclosure: (key: string, currentExpanded: boolean) => void;
   selectAccount: (accountId: string) => void;
   newChat: () => void;
   detachAccount: () => void;
   ask: (question: string) => void;
+  retry: (question: string) => void;
   stop: () => void;
   adoptRequest: (requestId: string) => void;
-  appendDelta: (text: string) => void;
-  setSources: (sources: AiChatSource[], answer: string) => void;
-  finish: (outcome: { cancelled: boolean; error: string | null }) => void;
+  thinkingDelta: (event: Extract<AiChatEvent, { kind: 'thinkingDelta' }>) => void;
+  thinkingFinished: (event: Extract<AiChatEvent, { kind: 'thinkingFinished' }>) => void;
+  textDelta: (event: Extract<AiChatEvent, { kind: 'textDelta' }>) => void;
+  toolCallStarted: (event: Extract<AiChatEvent, { kind: 'toolCallStarted' }>) => void;
+  toolCallFinished: (event: Extract<AiChatEvent, { kind: 'toolCallFinished' }>) => void;
+  compactionStarted: (event: Extract<AiChatEvent, { kind: 'compactionStarted' }>) => void;
+  compactionFinished: (event: Extract<AiChatEvent, { kind: 'compactionFinished' }>) => void;
+  setSources: (sources: AiChatSource[]) => void;
+  finish: (payload: AssistantFinishPayload) => void;
   historyPrevious: () => void;
   historyNext: () => void;
 };
+
+type StoreSet = (
+  partial: Partial<AssistantState> | ((state: AssistantState) => Partial<AssistantState>),
+) => void;
+type StoreGet = () => AssistantState;
 
 export function isStreaming(messages: AssistantMessage[]) {
   return messages.some((entry) => entry.streaming);
@@ -58,9 +95,83 @@ function canAskQuestion(messages: AssistantMessage[], text: string): boolean {
   return hasValidLength && !isStreaming(messages);
 }
 
+function startChatRequest(set: StoreSet, get: StoreGet, question: string) {
+  const { accountId, sessionId, messages } = get();
+  const text = question.trim();
+  if (accountId === null || !canAskQuestion(messages, text)) return;
+  const openThreadId = useSelectionStore.getState().activeThreadId;
+  set(beginAssistantExchange(messages, text));
+  void invoke('start_ai_chat', {
+    accountId: accountId,
+    sessionId: sessionId,
+    question: text,
+    openThreadId: openThreadId,
+  })
+    .then((requestId) => {
+      if (get().sessionId !== sessionId) {
+        void invoke('cancel_ai_chat', { requestId });
+        return;
+      }
+      if (get().cancelPending) {
+        set({ cancelPending: false });
+        void invoke('cancel_ai_chat', { requestId });
+        return;
+      }
+      set({ activeRequestId: requestId });
+    })
+    .catch((reason: unknown) => {
+      if (get().sessionId !== sessionId) return;
+      get().finish({
+        outcome: 'failed',
+        finalRound: null,
+        errorKind: null,
+        errorMessage: String(reason),
+      });
+    });
+}
+
+function buildEventActions(set: StoreSet) {
+  return {
+    adoptRequest: (requestId: string) => set({ activeRequestId: requestId }),
+    thinkingDelta: (event: Extract<AiChatEvent, { kind: 'thinkingDelta' }>) =>
+      set((state) => ({ messages: applyAssistantThinkingDelta(state.messages, event) })),
+    thinkingFinished: (event: Extract<AiChatEvent, { kind: 'thinkingFinished' }>) =>
+      set((state) => ({ messages: applyAssistantThinkingFinished(state.messages, event) })),
+    textDelta: (event: Extract<AiChatEvent, { kind: 'textDelta' }>) =>
+      set((state) => ({ messages: applyAssistantTextDelta(state.messages, event) })),
+    toolCallStarted: (event: Extract<AiChatEvent, { kind: 'toolCallStarted' }>) =>
+      set((state) => ({ messages: applyAssistantToolCallStarted(state.messages, event) })),
+    toolCallFinished: (event: Extract<AiChatEvent, { kind: 'toolCallFinished' }>) =>
+      set((state) => applyAssistantToolCallFinished(state, event)),
+    compactionStarted: (event: Extract<AiChatEvent, { kind: 'compactionStarted' }>) =>
+      set((state) => ({ messages: applyAssistantCompactionStarted(state.messages, event) })),
+    compactionFinished: (event: Extract<AiChatEvent, { kind: 'compactionFinished' }>) =>
+      set((state) => ({ messages: applyAssistantCompactionFinished(state.messages, event) })),
+    setSources: (sources: AiChatSource[]) => set((state) => applyAssistantSources(state, sources)),
+    finish: (payload: AssistantFinishPayload) =>
+      set((state) =>
+        finishAssistantExchange(state.messages, {
+          outcome: payload.outcome,
+          finalRound: payload.finalRound,
+          errorKind: payload.errorKind,
+          errorMessage: payload.errorMessage ?? null,
+        }),
+      ),
+  };
+}
+
 export const useAssistantStore = create<AssistantState>((set, get) => ({
   ...createEmptyAssistantSession(null),
   setDraft: (draft) => set({ draft }),
+  setFollowBottom: (followBottom) => set({ followBottom }),
+  toggleDisclosure: (key, currentExpanded) =>
+    set((state) => ({
+      disclosureOverrides: toggleDisclosureOverride(
+        state.disclosureOverrides,
+        key,
+        currentExpanded,
+      ),
+    })),
   selectAccount: (accountId) => {
     if (get().accountId === accountId) return;
     get().stop();
@@ -74,41 +185,15 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     get().stop();
     set(createEmptyAssistantSession(null));
   },
-  ask: (question) => {
-    const { accountId, sessionId, messages } = get();
-    const text = question.trim();
-    if (accountId === null) return;
-    if (!canAskQuestion(messages, text)) return;
-    set(beginAssistantExchange(messages, text));
-    void invoke('start_ai_chat', { accountId: accountId, sessionId: sessionId, question: text })
-      .then((requestId) => {
-        if (get().sessionId !== sessionId) {
-          void invoke('cancel_ai_chat', { requestId });
-          return;
-        }
-        if (get().cancelPending) {
-          set({ cancelPending: false });
-          void invoke('cancel_ai_chat', { requestId });
-          return;
-        }
-        set({ activeRequestId: requestId });
-      })
-      .catch((reason: unknown) => {
-        if (get().sessionId !== sessionId) return;
-        get().finish({ cancelled: false, error: String(reason) });
-      });
-  },
+  ask: (question) => startChatRequest(set, get, question),
+  retry: (question) => startChatRequest(set, get, question),
   stop: () => {
     const { activeRequestId, messages } = get();
     if (!isStreaming(messages)) return;
     cancelInFlightRequest(activeRequestId, () => set({ cancelPending: true }));
-    get().finish({ cancelled: true, error: null });
+    get().finish({ outcome: 'stopped', finalRound: null, errorKind: null, errorMessage: null });
   },
-  adoptRequest: (requestId) => set({ activeRequestId: requestId }),
-  appendDelta: (text) => set((state) => ({ messages: appendAssistantDelta(state.messages, text) })),
-  setSources: (sources, answer) =>
-    set((state) => ({ messages: applyAssistantSources(state.messages, { sources, answer }) })),
-  finish: (outcome) => set((state) => finishAssistantExchange(state.messages, outcome)),
+  ...buildEventActions(set),
   historyPrevious: () => {
     const next = stepAssistantHistoryPrevious(get());
     if (next) set(next);

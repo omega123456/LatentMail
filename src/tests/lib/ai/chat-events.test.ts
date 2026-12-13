@@ -2,18 +2,26 @@ import { beforeEach, expect, it } from 'vitest';
 import { act, render, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { getTime, parseISO, secondsToMilliseconds } from 'date-fns';
 import { ipc } from '@/tests/ipc-mock';
 import { AssistantChatEvents, handleAssistantChatEvent } from '@/lib/ai/chat-events';
 import { EventBridge } from '@/lib/query/event-bridge';
 import { useAssistantStore, type AssistantMessage } from '@/stores/assistant';
 import type { AiChatEvent } from '@/lib/types/ipc';
 
+const REFERENCE_EIGHT = 8;
+const THINKING_SECONDS = 2;
+const TOOL_MS = 300;
+const BEFORE_COUNT = 12;
+const AFTER_COUNT = 1;
+const FINAL_ROUND = 2;
+
 const source = {
-  number: 1,
+  reference: REFERENCE_EIGHT,
   senderName: 'Priya Raman',
   senderAddress: 'priya@example.com',
   subject: 'Q3 budget',
-  sentAtMillis: 1_700_000_100_000,
+  sentAtMillis: getTime(parseISO('2026-08-11T09:12:00Z')),
   messageId: 'message-1',
   threadId: 'thread-1',
 };
@@ -24,8 +32,12 @@ function streamingMessages(): AssistantMessage[] {
       id: 'user-1',
       role: 'user',
       text: 'what is the deadline',
-      error: null,
+      parts: [],
+      outcome: 'complete',
+      errorKind: null,
+      errorMessage: null,
       sources: [],
+      finalRound: null,
       streaming: false,
       createdAt: 0,
     },
@@ -33,8 +45,12 @@ function streamingMessages(): AssistantMessage[] {
       id: 'assistant-1',
       role: 'assistant',
       text: '',
-      error: null,
+      parts: [],
+      outcome: 'streaming',
+      errorKind: null,
+      errorMessage: null,
       sources: [],
+      finalRound: null,
       streaming: true,
       createdAt: 0,
     },
@@ -60,24 +76,94 @@ beforeEach(() => {
     draft: '',
     historyCursor: null,
     displacedDraft: null,
+    knownReferences: [],
+    disclosureOverrides: {},
+    followBottom: true,
   });
 });
 
-it('writes deltas, sources and the terminal state into the session', () => {
-  handleAssistantChatEvent({ ...identity(), kind: 'started' });
-  handleAssistantChatEvent({ ...identity(), kind: 'delta', text: 'The deadline ' });
-  handleAssistantChatEvent({ ...identity(), kind: 'delta', text: 'is Friday [4].' });
-  handleAssistantChatEvent({
-    ...identity(),
-    kind: 'sources',
-    sources: [source],
-    answer: 'The deadline is Friday [1].',
-  });
-  handleAssistantChatEvent({ ...identity(), kind: 'done', cancelled: false, error: null });
+function toolEvents(): AiChatEvent[] {
+  return [
+    {
+      ...identity(),
+      kind: 'toolCallStarted',
+      callId: 'c-1',
+      round: 1,
+      callsInRound: 1,
+      tool: 'search_messages',
+      target: 'budget',
+      input: { query: 'budget' },
+    },
+    {
+      ...identity(),
+      kind: 'toolCallFinished',
+      callId: 'c-1',
+      round: 1,
+      outcome: 'done',
+      count: 1,
+      preview: ['[8] Q3 budget'],
+      moreCount: 0,
+      references: [REFERENCE_EIGHT],
+      error: null,
+      durationMillis: TOOL_MS,
+      catalogue: null,
+    },
+  ];
+}
+
+function fullEventSequence(): AiChatEvent[] {
+  return [
+    { ...identity(), kind: 'started' },
+    {
+      ...identity(),
+      kind: 'compactionStarted',
+      partId: 'cmp-1',
+      scope: 'earlierQuestions',
+      round: null,
+    },
+    {
+      ...identity(),
+      kind: 'compactionFinished',
+      partId: 'cmp-1',
+      mode: 'summarised',
+      messagesBefore: BEFORE_COUNT,
+      messagesAfter: AFTER_COUNT,
+      summary: 'Summary text',
+      foldsEarlierSummary: false,
+    },
+    { ...identity(), kind: 'thinkingDelta', partId: 'th-1', round: 1, text: 'Check mail.' },
+    {
+      ...identity(),
+      kind: 'thinkingFinished',
+      partId: 'th-1',
+      round: 1,
+      durationMillis: secondsToMilliseconds(THINKING_SECONDS),
+      returned: true,
+    },
+    ...toolEvents(),
+    {
+      ...identity(),
+      kind: 'textDelta',
+      partId: 'tx-1',
+      round: FINAL_ROUND,
+      text: 'The deadline is Friday [8].',
+    },
+    { ...identity(), kind: 'sources', sources: [source] },
+    { ...identity(), kind: 'done', outcome: 'complete', finalRound: FINAL_ROUND, error: null },
+  ];
+}
+
+it('routes every harness event kind into the message parts, references, sources and terminal state', () => {
+  for (const event of fullEventSequence()) {
+    handleAssistantChatEvent(event);
+  }
   const message = useAssistantStore.getState().messages[1];
-  expect(message.text).toBe('The deadline is Friday [1].');
+  expect(message.text).toBe('The deadline is Friday [8].');
   expect(message.sources).toEqual([source]);
+  expect(message.outcome).toBe('complete');
+  expect(message.finalRound).toBe(FINAL_ROUND);
   expect(message.streaming).toBe(false);
+  expect(useAssistantStore.getState().knownReferences).toEqual([REFERENCE_EIGHT]);
   expect(useAssistantStore.getState().activeRequestId).toBeNull();
 });
 
@@ -87,52 +173,52 @@ it('adopts the request identity from the first event when the command has not re
   expect(useAssistantStore.getState().activeRequestId).toBe('request-1');
 });
 
-it('rejects an event from a stale request', () => {
+it('rejects events from a stale request, another session, or another account', () => {
   handleAssistantChatEvent({
     ...identity({ requestId: 'request-old' }),
-    kind: 'delta',
+    kind: 'textDelta',
+    partId: 'tx-1',
+    round: 1,
     text: 'stale',
   });
-  expect(useAssistantStore.getState().messages[1].text).toBe('');
-});
-
-it('rejects an event from another session', () => {
   handleAssistantChatEvent({
     ...identity({ sessionId: 'session-old' }),
-    kind: 'delta',
+    kind: 'textDelta',
+    partId: 'tx-1',
+    round: 1,
     text: 'stale',
   });
-  expect(useAssistantStore.getState().messages[1].text).toBe('');
-});
-
-it('rejects an event from another account', () => {
   handleAssistantChatEvent({
     ...identity({ accountId: 'account-2' }),
-    kind: 'delta',
+    kind: 'textDelta',
+    partId: 'tx-1',
+    round: 1,
     text: 'stale',
   });
   expect(useAssistantStore.getState().messages[1].text).toBe('');
 });
 
-it('rejects a completion that arrives after the request was cancelled', () => {
-  useAssistantStore.getState().finish({ cancelled: true, error: null });
-  handleAssistantChatEvent({ ...identity(), kind: 'delta', text: 'late text' });
+it('rejects events that arrive after the request was stopped', () => {
+  useAssistantStore.getState().finish({ outcome: 'stopped', finalRound: null, errorKind: null });
   handleAssistantChatEvent({
     ...identity(),
-    kind: 'sources',
-    sources: [source],
-    answer: 'late text [1]',
+    kind: 'textDelta',
+    partId: 'tx-1',
+    round: 1,
+    text: 'late text',
   });
+  handleAssistantChatEvent({ ...identity(), kind: 'sources', sources: [source] });
   handleAssistantChatEvent({
     ...identity(),
     kind: 'done',
-    cancelled: false,
-    error: 'late failure',
+    outcome: 'failed',
+    finalRound: 1,
+    error: { kind: 'providerError' },
   });
   const message = useAssistantStore.getState().messages[1];
   expect(message.text).toBe('');
   expect(message.sources).toEqual([]);
-  expect(message.error).toBeNull();
+  expect(message.errorKind).toBeNull();
 });
 
 it('subscribes while mounted and stops on unmount', async () => {
@@ -141,12 +227,24 @@ it('subscribes while mounted and stops on unmount', async () => {
     expect(ipc.tauriListen).toHaveBeenCalledWith('ai-chat://event', expect.any(Function)),
   );
   act(() => {
-    ipc.emit('ai-chat://event', { ...identity(), kind: 'delta', text: 'through the listener' });
+    ipc.emit('ai-chat://event', {
+      ...identity(),
+      kind: 'textDelta',
+      partId: 'tx-1',
+      round: 1,
+      text: 'through the listener',
+    });
   });
   expect(useAssistantStore.getState().messages[1].text).toBe('through the listener');
   unmount();
   act(() => {
-    ipc.emit('ai-chat://event', { ...identity(), kind: 'delta', text: ' more' });
+    ipc.emit('ai-chat://event', {
+      ...identity(),
+      kind: 'textDelta',
+      partId: 'tx-1',
+      round: 1,
+      text: ' more',
+    });
   });
   expect(useAssistantStore.getState().messages[1].text).toBe('through the listener');
 });
@@ -158,7 +256,9 @@ it('keeps chat content out of the application log because the bridge never subsc
   act(() => {
     ipc.emit('ai-chat://event', {
       ...identity(),
-      kind: 'delta',
+      kind: 'textDelta',
+      partId: 'tx-1',
+      round: 1,
       text: 'secret answer text',
     });
   });

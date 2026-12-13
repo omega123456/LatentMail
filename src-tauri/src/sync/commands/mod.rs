@@ -5,7 +5,7 @@ use super::{
     TraversalStatusDto,
 };
 use crate::ipc::{AccountIdRequest, AccountMessageRequest, AppServices, CommandPayload};
-use bodies::{run_fetch_message_body, run_load_message_body};
+use bodies::run_load_message_body;
 use compose::{
     admit_compose, run_delete_draft, run_discard_compose_draft, run_hydrate_compose_draft,
     run_lookup_contacts, run_reply_context,
@@ -26,6 +26,7 @@ mod labels;
 mod staging;
 mod threads;
 
+pub(crate) use bodies::run_fetch_message_body;
 pub use bodies::LoadMessageBodyRequest;
 pub(crate) use client::{gmail_client_for, GmailClientDeps};
 pub use compose::{

@@ -5,6 +5,8 @@ import { AssistantMarkdown } from '@/components/ai-chat/AssistantMarkdown';
 import { ipc } from '@/tests/ipc-mock';
 
 const LIST_ITEM_COUNT = 2;
+const KNOWN_REF = 2;
+const KNOWN_REFERENCES = new Set([KNOWN_REF]);
 
 it('renders the supported constructs as elements rather than injected HTML', () => {
   const { container } = render(
@@ -28,11 +30,15 @@ it('keeps a line break inside a paragraph on its own line', () => {
   expect(paragraph?.textContent).toBe('line one\nline two');
 });
 
-it('marks citation markers as distinct inline text', () => {
-  const { container } = render(<AssistantMarkdown text="Priya owns it [2]." />);
-  const citation = container.querySelector('cite');
-  expect(citation).toHaveTextContent('[2]');
-  expect(citation).toHaveClass('align-super', 'text-primary');
+it('styles [N] as a citation only when N is in known references', () => {
+  const { container } = render(
+    <AssistantMarkdown text="Priya owns it [2], not [99]." knownReferences={KNOWN_REFERENCES} />,
+  );
+  const citations = container.querySelectorAll('cite');
+  expect(citations).toHaveLength(1);
+  expect(citations[0]).toHaveTextContent('[2]');
+  expect(citations[0]).toHaveClass('align-super', 'text-primary');
+  expect(container).toHaveTextContent('not [99].');
 });
 
 it('renders a script tag from the model as inert text, never as a script element', () => {

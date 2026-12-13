@@ -4,11 +4,11 @@ use tauri::Runtime;
 use crate::ipc::{AppServices, CommandPayload};
 
 use super::{
-    chat::{self, ChatBeginRequest},
+    harness::{self, session::SessionBeginRequest},
     index::{self, IndexContext, PauseUpdate},
     provider::ProviderModel,
-    AiConfigDto, ApiKeyUpdate, BaseUrlUpdate, ChatModelUpdate, EnabledUpdate,
-    SelectEmbeddingRequest,
+    AiConfigDto, ApiKeyUpdate, BaseUrlUpdate, ChatModelUpdate, ContextWindowUpdate, EnabledUpdate,
+    SelectEmbeddingRequest, ThinkingUpdate,
 };
 
 #[derive(Deserialize)]
@@ -48,10 +48,26 @@ pub struct SelectAiEmbeddingModelPayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SetAiThinkingPayload {
+    pub account_id: String,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAiContextWindowPayload {
+    pub account_id: String,
+    pub tokens: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StartAiChatPayload {
     pub account_id: String,
     pub session_id: String,
     pub question: String,
+    #[serde(default)]
+    pub open_thread_id: Option<String>,
 }
 
 fn index_context<R: Runtime>(services: &AppServices<'_, R>) -> Result<IndexContext<R>, String> {
@@ -221,17 +237,52 @@ pub async fn rebuild_ai_index<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn set_ai_thinking<R: Runtime>(
+    services: AppServices<'_, R>,
+    CommandPayload(payload): CommandPayload<SetAiThinkingPayload>,
+) -> Result<(), String> {
+    services
+        .ai()?
+        .set_thinking(
+            services.app(),
+            ThinkingUpdate {
+                account_id: payload.account_id,
+                enabled: payload.enabled,
+            },
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn set_ai_context_window<R: Runtime>(
+    services: AppServices<'_, R>,
+    CommandPayload(payload): CommandPayload<SetAiContextWindowPayload>,
+) -> Result<(), String> {
+    services
+        .ai()?
+        .set_context_window(
+            services.app(),
+            ContextWindowUpdate {
+                account_id: payload.account_id,
+                tokens: payload.tokens,
+            },
+        )
+        .await
+}
+
+#[tauri::command]
 pub async fn start_ai_chat<R: Runtime>(
     services: AppServices<'_, R>,
     CommandPayload(payload): CommandPayload<StartAiChatPayload>,
 ) -> Result<String, String> {
-    chat::start(
+    harness::start(
         services.app().clone(),
         services.ai()?.inner(),
-        ChatBeginRequest {
+        SessionBeginRequest {
             account_id: &payload.account_id,
             session_id: &payload.session_id,
             question: &payload.question,
+            open_thread_id: payload.open_thread_id.as_deref(),
         },
     )
     .await
@@ -242,5 +293,5 @@ pub async fn cancel_ai_chat<R: Runtime>(
     services: AppServices<'_, R>,
     request_id: String,
 ) -> Result<bool, String> {
-    services.ai()?.chat().cancel(&request_id)
+    services.ai()?.session().cancel(&request_id)
 }

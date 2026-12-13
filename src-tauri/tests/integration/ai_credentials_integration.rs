@@ -22,6 +22,21 @@ fn account_keys_are_isolated_and_write_only_storage_replaces_and_clears() {
     assert_eq!(credentials::load("account-a").unwrap(), None);
 }
 
+fn assert_errors_omit_secret(secret: &str) {
+    for error in [
+        ProviderError::Transport,
+        ProviderError::RateLimited,
+        ProviderError::Server,
+        ProviderError::Authentication,
+        ProviderError::Response,
+        ProviderError::ReasoningBudget,
+        ProviderError::ToolsUnsupported,
+        ProviderError::ContextExceeded,
+    ] {
+        assert!(!error.to_string().contains(secret));
+    }
+}
+
 #[test]
 fn keys_are_absent_from_database_payloads_and_provider_errors() {
     let key = "real-ai-api-key";
@@ -60,18 +75,12 @@ fn keys_are_absent_from_database_payloads_and_provider_errors() {
         embedding_dimensions: None,
         has_api_key: true,
         index_paused: false,
+        thinking_enabled: false,
+        context_window_tokens: 32_768,
     })
     .unwrap();
     assert!(!payload.contains(key));
-    for error in [
-        ProviderError::Transport,
-        ProviderError::RateLimited,
-        ProviderError::Server,
-        ProviderError::Authentication,
-        ProviderError::Response,
-    ] {
-        assert!(!error.to_string().contains(key));
-    }
+    assert_errors_omit_secret(key);
     drop(connection);
     drop(storage);
     assert!(!std::fs::read(database)

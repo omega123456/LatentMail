@@ -229,7 +229,7 @@ fn every_structured_filter_narrows_the_candidate_set() {
 }
 
 #[test]
-fn source_metadata_and_folder_names_resolve_for_the_account() {
+fn source_metadata_resolves_for_the_account() {
     let (connection, early, late) = fixture();
     let sources =
         RetrievalRepository::sources(&connection, "account", &[late, early, 9_999]).unwrap();
@@ -246,8 +246,4 @@ fn source_metadata_and_folder_names_resolve_for_the_account() {
     assert_eq!(found(late).subject, "Subject");
     assert_eq!(found(late).sent_at, seconds("2026-03-05", 12));
     assert_eq!(found(early).message_id, "early");
-    assert_eq!(
-        RetrievalRepository::folder_names(&connection, "account").unwrap(),
-        vec!["Inbox".to_owned(), "Sent".to_owned()]
-    );
 }

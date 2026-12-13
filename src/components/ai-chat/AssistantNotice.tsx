@@ -1,10 +1,7 @@
-export type AssistantUnavailableCause =
-  'disabled' | 'noApiRoot' | 'noChatModel' | 'needsRebuild' | 'indexNotReady' | 'unreachable';
+export type AssistantUnavailableCause = 'disabled' | 'noApiRoot' | 'noChatModel' | 'unreachable';
 
 type NoticeContext = {
   accountEmail: string;
-  indexed: number;
-  total: number;
   endpoint: string | null;
 };
 
@@ -12,8 +9,6 @@ const actionLabel: Record<AssistantUnavailableCause, string> = {
   disabled: 'Open AI settings',
   noApiRoot: 'Open AI settings',
   noChatModel: 'Open AI settings',
-  needsRebuild: 'Rebuild the index',
-  indexNotReady: 'Open AI settings',
   unreachable: 'Test the connection',
 };
 
@@ -21,8 +16,6 @@ const title: Record<AssistantUnavailableCause, string> = {
   disabled: 'AI is turned off for this account',
   noApiRoot: 'No API root saved',
   noChatModel: 'No chat model selected',
-  needsRebuild: 'The index must be rebuilt',
-  indexNotReady: 'The index is still building',
   unreachable: 'Cannot reach the provider',
 };
 
@@ -41,10 +34,6 @@ const DESCRIPTION_BY_CAUSE: Record<AssistantUnavailableCause, (context: NoticeCo
       `Turn it on for ${accountEmail} to ask questions about this mailbox.`,
     noApiRoot: () => 'Save the address of an OpenAI-compatible endpoint for this account.',
     noChatModel: () => 'Choose a chat model for this account before asking a question.',
-    needsRebuild: () =>
-      "This index was built with the previous distance measure. Rebuilding re-embeds this account's mail.",
-    indexNotReady: ({ indexed, total }) =>
-      `${indexed.toLocaleString()} of ${total.toLocaleString()} messages are indexed. You can ask once it reaches partial.`,
     unreachable: ({ endpoint }) =>
       `The last check to ${endpointHost(endpoint)} failed. Answers are unavailable until it responds.`,
   };
@@ -52,15 +41,11 @@ const DESCRIPTION_BY_CAUSE: Record<AssistantUnavailableCause, (context: NoticeCo
 export function AssistantNotice({
   cause,
   accountEmail,
-  indexed,
-  total,
   endpoint,
   onAction,
 }: {
   cause: AssistantUnavailableCause;
   accountEmail: string;
-  indexed: number;
-  total: number;
   endpoint: string | null;
   onAction: (cause: AssistantUnavailableCause) => void;
 }) {
@@ -75,13 +60,13 @@ export function AssistantNotice({
         }`}
       />
       <span className="text-body-sm font-semibold">{title[cause]}</span>
-      <span className="text-label-md font-normal text-on-surface-variant dark:text-dark-on-surface-variant">
-        {DESCRIPTION_BY_CAUSE[cause]({ accountEmail, indexed, total, endpoint })}
+      <span className="text-label-md font-normal tracking-normal text-on-surface-variant dark:text-dark-on-surface-variant">
+        {DESCRIPTION_BY_CAUSE[cause]({ accountEmail, endpoint })}
       </span>
       <button
         type="button"
         onClick={() => onAction(cause)}
-        className="cursor-pointer justify-self-start text-label-md font-semibold text-primary focus-visible:outline-2 focus-visible:outline-primary dark:text-dark-primary"
+        className="cursor-pointer justify-self-start text-label-md font-semibold tracking-normal text-primary focus-visible:outline-2 focus-visible:outline-primary dark:text-dark-primary"
       >
         {actionLabel[cause]}
       </button>

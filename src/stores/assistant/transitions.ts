@@ -1,6 +1,20 @@
 import { getTime } from 'date-fns';
-import type { AiChatSource } from '@/lib/types/ipc';
+import type { AiChatErrorKind, AiChatEvent, AiChatOutcome, AiChatSource } from '@/lib/types/ipc';
 import type { AssistantMessage, AssistantRole } from '../assistant';
+import {
+  applyCompactionFinished,
+  applyCompactionStarted,
+  applyTextDelta,
+  applyThinkingDelta,
+  applyThinkingFinished,
+  applyToolCallFinished,
+  applyToolCallStarted,
+  extractVisibleText,
+  mergeKnownReferences,
+  settlePartsOnOutcome,
+  type AssistantMessagePart,
+  type DisclosureOverrides,
+} from './parts';
 
 export type AssistantData = {
   sessionId: string;
@@ -11,6 +25,9 @@ export type AssistantData = {
   draft: string;
   historyCursor: number | null;
   displacedDraft: string | null;
+  knownReferences: number[];
+  disclosureOverrides: DisclosureOverrides;
+  followBottom: boolean;
 };
 
 let sequence = 0;
@@ -30,6 +47,9 @@ export function createEmptyAssistantSession(accountId: string | null): Assistant
     draft: '',
     historyCursor: null,
     displacedDraft: null,
+    knownReferences: [],
+    disclosureOverrides: {},
+    followBottom: true,
   };
 }
 
@@ -38,8 +58,12 @@ function createMessage(role: AssistantRole, text: string, streaming: boolean): A
     id: nextId(`assistant-${role}`),
     role: role,
     text: text,
-    error: null,
+    parts: [],
+    outcome: streaming ? 'streaming' : 'complete',
+    errorKind: null,
+    errorMessage: null,
     sources: [],
+    finalRound: null,
     streaming: streaming,
     createdAt: getTime(new Date()),
   };
@@ -58,6 +82,14 @@ function userQuestions(messages: AssistantMessage[]): string[] {
   return messages.filter((entry) => entry.role === 'user').map((entry) => entry.text);
 }
 
+function hasPriorCatalogueCall(messages: AssistantMessage[]): boolean {
+  return messages.some(
+    (entry) =>
+      entry.role === 'assistant' &&
+      entry.parts.some((part) => part.kind === 'toolCall' && part.tool === 'list_tools'),
+  );
+}
+
 export function beginAssistantExchange(
   messages: AssistantMessage[],
   text: string,
@@ -73,41 +105,127 @@ export function beginAssistantExchange(
     displacedDraft: null,
     activeRequestId: null,
     cancelPending: false,
+    followBottom: true,
   };
 }
 
-export function appendAssistantDelta(
+function updateAssistantParts(
   messages: AssistantMessage[],
-  delta: string,
+  updater: (parts: AssistantMessagePart[]) => AssistantMessagePart[],
 ): AssistantMessage[] {
-  return withLastAssistant(messages, (entry) => ({
-    ...entry,
-    text: `${entry.text}${delta}`,
-  }));
+  return withLastAssistant(messages, (entry) => {
+    const parts = updater(entry.parts);
+    return { ...entry, parts: parts, text: extractVisibleText(parts) || entry.text };
+  });
+}
+
+export function applyAssistantThinkingDelta(
+  messages: AssistantMessage[],
+  event: Extract<AiChatEvent, { kind: 'thinkingDelta' }>,
+): AssistantMessage[] {
+  return updateAssistantParts(messages, (parts) => applyThinkingDelta(parts, event));
+}
+
+export function applyAssistantThinkingFinished(
+  messages: AssistantMessage[],
+  event: Extract<AiChatEvent, { kind: 'thinkingFinished' }>,
+): AssistantMessage[] {
+  return updateAssistantParts(messages, (parts) => applyThinkingFinished(parts, event));
+}
+
+export function applyAssistantTextDelta(
+  messages: AssistantMessage[],
+  event: Extract<AiChatEvent, { kind: 'textDelta' }>,
+): AssistantMessage[] {
+  return updateAssistantParts(messages, (parts) => applyTextDelta(parts, event));
+}
+
+export function applyAssistantToolCallStarted(
+  messages: AssistantMessage[],
+  event: Extract<AiChatEvent, { kind: 'toolCallStarted' }>,
+): AssistantMessage[] {
+  const firstRun = event.tool === 'list_tools' && !hasPriorCatalogueCall(messages);
+  return updateAssistantParts(messages, (parts) =>
+    applyToolCallStarted(parts, {
+      callId: event.callId,
+      round: event.round,
+      callsInRound: event.callsInRound,
+      tool: event.tool,
+      target: event.target,
+      input: event.input,
+      firstRun: firstRun,
+    }),
+  );
+}
+
+export function applyAssistantToolCallFinished(
+  state: Pick<AssistantData, 'messages' | 'knownReferences'>,
+  event: Extract<AiChatEvent, { kind: 'toolCallFinished' }>,
+): Pick<AssistantData, 'messages' | 'knownReferences'> {
+  return {
+    messages: updateAssistantParts(state.messages, (parts) => applyToolCallFinished(parts, event)),
+    knownReferences: mergeKnownReferences(state.knownReferences, event.references),
+  };
+}
+
+export function applyAssistantCompactionStarted(
+  messages: AssistantMessage[],
+  event: Extract<AiChatEvent, { kind: 'compactionStarted' }>,
+): AssistantMessage[] {
+  const startedAtMillis = getTime(new Date());
+  return updateAssistantParts(messages, (parts) =>
+    applyCompactionStarted(parts, {
+      partId: event.partId,
+      scope: event.scope,
+      round: event.round,
+      startedAtMillis: startedAtMillis,
+    }),
+  );
+}
+
+export function applyAssistantCompactionFinished(
+  messages: AssistantMessage[],
+  event: Extract<AiChatEvent, { kind: 'compactionFinished' }>,
+): AssistantMessage[] {
+  return updateAssistantParts(messages, (parts) => applyCompactionFinished(parts, event));
 }
 
 export function applyAssistantSources(
-  messages: AssistantMessage[],
-  input: { sources: AiChatSource[]; answer: string },
-): AssistantMessage[] {
-  return withLastAssistant(messages, (entry) => ({
-    ...entry,
-    sources: input.sources,
-    text: input.answer,
-  }));
+  state: Pick<AssistantData, 'messages' | 'knownReferences'>,
+  sources: AiChatSource[],
+): Pick<AssistantData, 'messages' | 'knownReferences'> {
+  return {
+    messages: withLastAssistant(state.messages, (entry) => ({
+      ...entry,
+      sources: sources,
+    })),
+    knownReferences: mergeKnownReferences(
+      state.knownReferences,
+      sources.map((source) => source.reference),
+    ),
+  };
 }
 
 export function finishAssistantExchange(
   messages: AssistantMessage[],
-  outcome: { cancelled: boolean; error: string | null },
+  payload: {
+    outcome: AiChatOutcome;
+    finalRound: number | null;
+    errorKind: AiChatErrorKind | null;
+    errorMessage: string | null;
+  },
 ): Partial<AssistantData> {
   return {
     activeRequestId: null,
     messages: withLastAssistant(messages, (entry) => ({
       ...entry,
+      parts: settlePartsOnOutcome(entry.parts, payload.outcome),
+      outcome: payload.outcome,
+      finalRound: payload.finalRound,
+      errorKind: payload.errorKind,
+      errorMessage: payload.errorMessage,
       streaming: false,
-      sources: outcome.cancelled ? [] : entry.sources,
-      error: outcome.error,
+      sources: payload.outcome === 'stopped' ? [] : entry.sources,
     })),
   };
 }

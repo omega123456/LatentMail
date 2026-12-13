@@ -17,6 +17,8 @@ export interface AiConfig {
   embeddingDimensions: number | null;
   hasApiKey: boolean;
   indexPaused: boolean;
+  thinkingEnabled: boolean;
+  contextWindowTokens: number;
 }
 
 export interface AiIndexStatus {
@@ -46,13 +48,36 @@ export interface AiModel {
 }
 
 export interface AiChatSource {
-  number: number;
+  reference: number;
   senderName: string;
   senderAddress: string;
   subject: string;
   sentAtMillis: number;
   messageId: string;
   threadId: string;
+}
+
+export type AiChatErrorKind =
+  | 'providerUnreachable'
+  | 'authentication'
+  | 'rateLimited'
+  | 'providerError'
+  | 'invalidResponse'
+  | 'toolsUnsupported'
+  | 'contextExceeded'
+  | 'reasoningBudget';
+
+export type AiChatOutcome = 'complete' | 'stopped' | 'failed' | 'roundLimit';
+
+export type AiChatCompactionScope = 'earlierQuestions' | 'currentQuestion';
+
+export type AiChatCompactionMode = 'summarised' | 'fallback' | 'failed';
+
+export interface AiChatCatalogue {
+  toolNames: string[];
+  added: string[];
+  removed: string[];
+  firstRun: boolean;
 }
 
 export interface AiChatEventIdentity {
@@ -64,7 +89,57 @@ export interface AiChatEventIdentity {
 export type AiChatEvent = AiChatEventIdentity &
   (
     | { kind: 'started' }
-    | { kind: 'delta'; text: string }
-    | { kind: 'sources'; sources: AiChatSource[]; answer: string }
-    | { kind: 'done'; cancelled: boolean; error: string | null }
+    | { kind: 'thinkingDelta'; partId: string; round: number; text: string }
+    | {
+        kind: 'thinkingFinished';
+        partId: string;
+        round: number;
+        durationMillis: number;
+        returned: boolean;
+      }
+    | { kind: 'textDelta'; partId: string; round: number; text: string }
+    | {
+        kind: 'toolCallStarted';
+        callId: string;
+        round: number;
+        callsInRound: number;
+        tool: string;
+        target: string | null;
+        input: Record<string, unknown>;
+      }
+    | {
+        kind: 'toolCallFinished';
+        callId: string;
+        round: number;
+        outcome: 'done' | 'failed';
+        count: number | null;
+        preview: string[];
+        moreCount: number;
+        references: number[];
+        error: string | null;
+        durationMillis: number;
+        catalogue: AiChatCatalogue | null;
+      }
+    | {
+        kind: 'compactionStarted';
+        partId: string;
+        scope: AiChatCompactionScope;
+        round: number | null;
+      }
+    | {
+        kind: 'compactionFinished';
+        partId: string;
+        mode: AiChatCompactionMode;
+        messagesBefore: number;
+        messagesAfter: number;
+        summary: string | null;
+        foldsEarlierSummary: boolean;
+      }
+    | { kind: 'sources'; sources: AiChatSource[] }
+    | {
+        kind: 'done';
+        outcome: AiChatOutcome;
+        finalRound: number;
+        error: { kind: AiChatErrorKind } | null;
+      }
   );

@@ -56,6 +56,8 @@ export const playwrightIpcFixtures: { [C in keyof IpcCommandMap]: IpcCommandMap[
   list_ai_models: playwrightAiModels,
   select_ai_chat_model: undefined,
   select_ai_embedding_model: undefined,
+  set_ai_thinking: undefined,
+  set_ai_context_window: undefined,
   read_ai_index_status: playwrightAiIndexStatuses,
   start_ai_index: undefined,
   cancel_ai_index: undefined,

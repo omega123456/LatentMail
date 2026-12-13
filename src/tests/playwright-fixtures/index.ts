@@ -72,6 +72,10 @@ export {
   playwrightNoAiIndexStatuses,
 } from './ai';
 export {
+  playwrightAiChatAgentStepsAnswer,
+  playwrightAiChatAgentStepsQuestion,
+  playwrightAiChatAgentStepsSources,
+  playwrightAiChatAgentStepsStream,
   playwrightAiChatAnswer,
   playwrightAiChatQuestion,
   playwrightAiChatReadyConfigs,

@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { AssistantComposer } from '@/components/ai-chat/AssistantComposer';
 import { ipc } from '@/tests/ipc-mock';
 import { QUESTION_LIMIT, useAssistantStore, type AssistantMessage } from '@/stores/assistant';
+import { useSelectionStore } from '@/stores/selection';
 
 const CHARACTERS_OVER_LIMIT = 114;
 
@@ -11,8 +12,12 @@ const message = (overrides: Partial<AssistantMessage> = {}): AssistantMessage =>
   id: 'assistant-1',
   role: 'assistant',
   text: '',
-  error: null,
+  parts: [],
+  outcome: 'complete',
+  errorKind: null,
+  errorMessage: null,
   sources: [],
+  finalRound: null,
   streaming: false,
   createdAt: 0,
   ...overrides,
@@ -20,6 +25,7 @@ const message = (overrides: Partial<AssistantMessage> = {}): AssistantMessage =>
 
 function reset(overrides: Partial<ReturnType<typeof useAssistantStore.getState>> = {}) {
   act(() => {
+    useSelectionStore.setState({ activeThreadId: null });
     useAssistantStore.setState({
       sessionId: 'session-1',
       accountId: 'account-1',
@@ -29,6 +35,9 @@ function reset(overrides: Partial<ReturnType<typeof useAssistantStore.getState>>
       draft: '',
       historyCursor: null,
       displacedDraft: null,
+      knownReferences: [],
+      disclosureOverrides: {},
+      followBottom: true,
       ...overrides,
     });
   });
@@ -52,6 +61,7 @@ it('sends on Enter and inserts a newline on Shift+Enter', async () => {
       accountId: 'account-1',
       sessionId: 'session-1',
       question: 'first line\nsecond line',
+      openThreadId: null,
     }),
   );
 });
@@ -61,7 +71,7 @@ it('turns the prompt on for spellcheck while the shared control stays neutral', 
   expect(screen.getByLabelText('Ask a question')).toHaveAttribute('spellcheck', 'true');
 });
 
-it('keeps Send inert for a blank draft and marks an over-long one', async () => {
+it('keeps Send inert for a blank draft and marks an over-long one', () => {
   render(<AssistantComposer />);
   expect(screen.getByRole('button', { name: 'Send question' })).toBeDisabled();
   reset({ draft: '   ' });
@@ -82,21 +92,30 @@ it('sends the draft when Send is activated', async () => {
   await waitFor(() => expect(start).toHaveBeenCalled());
 });
 
-it('swaps Send for Stop while a response is active and disables the prompt', async () => {
+it('keeps the prompt enabled while streaming so follow-ups can be drafted, ignores Enter, and stops on Stop', async () => {
   const user = userEvent.setup();
   const cancel = vi.fn(() => true);
+  const start = vi.fn(() => 'request-2');
   ipc.override('cancel_ai_chat', cancel);
+  ipc.override('start_ai_chat', start);
   reset({
-    messages: [message({ streaming: true })],
+    messages: [message({ streaming: true, outcome: 'streaming' })],
     activeRequestId: 'request-1',
   });
   render(<AssistantComposer />);
-  expect(screen.getByLabelText('Ask a question')).toBeDisabled();
+
+  const prompt = screen.getByLabelText('Ask a question');
+  expect(prompt).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Send question' })).toBeNull();
-  expect(screen.getByText('Answering…')).toBeInTheDocument();
+  expect(screen.getByText('Answering… · Esc stops')).toBeInTheDocument();
+
+  await user.type(prompt, 'And the one before that?{Enter}');
+  expect(prompt).toHaveValue('And the one before that?');
+  expect(start).not.toHaveBeenCalled();
+
   await user.click(screen.getByRole('button', { name: 'Stop answering' }));
   expect(cancel).toHaveBeenCalledWith({ requestId: 'request-1' });
-  expect(screen.getByRole('button', { name: 'Send question' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Send question' })).toBeEnabled();
 });
 
 it('walks prompt history with Up and Down and restores the displaced draft', async () => {

@@ -1,10 +1,12 @@
 pub mod cache;
 pub mod commands;
+pub mod pdf_text;
 pub mod thumbnail;
 
 pub use cache::{
     AttachmentCache, AttachmentDescriptor, AttachmentRef, CachedAttachment, CACHE_CEILING_BYTES,
 };
+pub(crate) use commands::{ensure_cached, read_cached_bytes, AttachmentKey};
 
 use crate::gmail::AttachmentPart;
 

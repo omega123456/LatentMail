@@ -1,15 +1,15 @@
-pub mod chat;
 pub mod chunker;
 pub mod commands;
 pub mod credentials;
-pub mod fusion;
+pub mod harness;
 pub mod index;
-pub mod planner;
-pub mod prompts;
 pub mod provider;
-pub mod retrieval;
+pub mod tools;
 
-use crate::storage::{AccountAiConfigRepository, AccountRepository, Storage};
+use crate::storage::{
+    AccountAiConfigRepository, AccountRepository, Storage, DEFAULT_CONTEXT_WINDOW_TOKENS,
+    MAX_CONTEXT_WINDOW_TOKENS, MIN_CONTEXT_WINDOW_TOKENS,
+};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -118,6 +118,16 @@ pub struct SelectEmbeddingRequest {
     pub model: String,
 }
 
+pub struct ThinkingUpdate {
+    pub account_id: String,
+    pub enabled: bool,
+}
+
+pub struct ContextWindowUpdate {
+    pub account_id: String,
+    pub tokens: i64,
+}
+
 #[derive(Clone)]
 pub struct AiService {
     storage: Storage,
@@ -125,7 +135,7 @@ pub struct AiService {
     reconfiguring: AccountSet,
     index_errors: AccountMap<String>,
     index_states: AccountMap<IndexState>,
-    chat: chat::ChatRegistry,
+    session: harness::session::SessionRegistry,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -155,6 +165,8 @@ pub struct AiConfigDto {
     pub embedding_dimensions: Option<i64>,
     pub has_api_key: bool,
     pub index_paused: bool,
+    pub thinking_enabled: bool,
+    pub context_window_tokens: i64,
 }
 
 impl AiService {
@@ -165,33 +177,41 @@ impl AiService {
             reconfiguring: AccountSet::new("AI reconfiguration"),
             index_errors: AccountMap::new("AI index error"),
             index_states: AccountMap::new("AI index state"),
-            chat: chat::ChatRegistry::default(),
+            session: harness::session::SessionRegistry::default(),
         }
     }
 
-    pub fn chat(&self) -> &chat::ChatRegistry {
-        &self.chat
+    pub fn session(&self) -> &harness::session::SessionRegistry {
+        &self.session
     }
 
     pub async fn chat_ready(&self, account_id: &str) -> Result<(), String> {
-        let config = self.config_for(account_id).await?;
-        if !config.enabled {
-            return Err("AI is turned off for this account".to_owned());
-        }
+        self.require_account(account_id).await?;
+        let id = account_id.to_owned();
+        let config = self
+            .storage
+            .run(move |connection| AccountAiConfigRepository::get(connection, &id))
+            .await
+            .map_err(|error| error.to_string())?
+            .filter(|value| value.enabled)
+            .ok_or_else(|| "AI is turned off for this account".to_owned())?;
         if config.base_url.is_none() {
             return Err("Save an API root first".to_owned());
         }
         if config.chat_model.is_none() {
             return Err("Select a chat model first".to_owned());
         }
-        if self.needs_rebuild(account_id).await? {
-            return Err("The index must be rebuilt".to_owned());
-        }
-        let state = index::status(self, account_id.to_owned()).await?.state;
-        if !matches!(state, IndexState::Complete | IndexState::Partial) {
-            return Err("The index is not ready yet".to_owned());
-        }
         Ok(())
+    }
+
+    pub async fn account_email(&self, account_id: &str) -> Result<String, String> {
+        let id = account_id.to_owned();
+        self.storage
+            .run(move |connection| AccountRepository::get(connection, &id))
+            .await
+            .map_err(|error| error.to_string())?
+            .map(|account| account.email)
+            .ok_or_else(|| "Account does not exist".to_owned())
     }
 
     pub async fn configs(&self) -> Result<Vec<AiConfigDto>, String> {
@@ -336,6 +356,43 @@ impl AiService {
         emit_config_changed(app, &update.account_id)
     }
 
+    pub async fn set_thinking<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        update: ThinkingUpdate,
+    ) -> Result<(), String> {
+        let id = update.account_id.clone();
+        let enabled = update.enabled;
+        self.storage
+            .run(move |connection| {
+                AccountAiConfigRepository::set_thinking_enabled(connection, &id, enabled)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        emit_config_changed(app, &update.account_id)
+    }
+
+    pub async fn set_context_window<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        update: ContextWindowUpdate,
+    ) -> Result<(), String> {
+        if !(MIN_CONTEXT_WINDOW_TOKENS..=MAX_CONTEXT_WINDOW_TOKENS).contains(&update.tokens) {
+            return Err(format!(
+                "Context window must be between {MIN_CONTEXT_WINDOW_TOKENS} and {MAX_CONTEXT_WINDOW_TOKENS} tokens"
+            ));
+        }
+        let id = update.account_id.clone();
+        let tokens = update.tokens;
+        self.storage
+            .run(move |connection| {
+                AccountAiConfigRepository::set_context_window_tokens(connection, &id, tokens)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        emit_config_changed(app, &update.account_id)
+    }
+
     pub async fn set_embedding_model<R: Runtime>(
         &self,
         app: &AppHandle<R>,
@@ -430,7 +487,8 @@ impl AiService {
         self.storage.clone()
     }
     pub fn begin_removal(&self, account_id: &str) -> Result<(), String> {
-        self.removing.insert(account_id)
+        self.removing.insert(account_id)?;
+        self.session.clear_account(account_id)
     }
     pub fn is_removing(&self, account_id: &str) -> Result<bool, String> {
         self.removing.contains(account_id)
@@ -504,6 +562,11 @@ fn build_config_dto(
         embedding_model: config.and_then(|value| value.embedding_model.clone()),
         embedding_dimensions: config.and_then(|value| value.embedding_dimensions),
         index_paused: config.is_some_and(|value| value.index_paused),
+        thinking_enabled: config.is_some_and(|value| value.thinking_enabled),
+        context_window_tokens: config
+            .map_or(DEFAULT_CONTEXT_WINDOW_TOKENS, |value| {
+                value.context_window_tokens
+            }),
     }
 }
 

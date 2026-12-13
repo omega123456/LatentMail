@@ -299,60 +299,25 @@ fn assert_core_and_ai_reachability(webview: &tauri::WebviewWindow<tauri::test::M
 }
 
 fn missing_account_ai_calls() -> Vec<(&'static str, serde_json::Value)> {
-    vec![
-        (
-            "set_ai_enabled",
-            serde_json::json!({ "accountId": "missing", "enabled": true }),
-        ),
-        (
-            "set_ai_base_url",
-            serde_json::json!({ "accountId": "missing", "baseUrl": "http://127.0.0.1/v1" }),
-        ),
-        (
-            "set_ai_api_key",
-            serde_json::json!({ "accountId": "missing", "apiKey": "secret" }),
-        ),
-        (
-            "clear_ai_api_key",
-            serde_json::json!({ "accountId": "missing" }),
-        ),
-        (
-            "test_ai_connection",
-            serde_json::json!({ "accountId": "missing" }),
-        ),
-        (
-            "list_ai_models",
-            serde_json::json!({ "accountId": "missing" }),
-        ),
-        (
-            "select_ai_chat_model",
-            serde_json::json!({ "accountId": "missing", "model": "chat" }),
-        ),
-        (
-            "select_ai_embedding_model",
-            serde_json::json!({ "accountId": "missing", "model": "embedding" }),
-        ),
-        (
-            "start_ai_index",
-            serde_json::json!({ "accountId": "missing" }),
-        ),
-        (
-            "cancel_ai_index",
-            serde_json::json!({ "accountId": "missing" }),
-        ),
-        (
-            "rebuild_ai_index",
-            serde_json::json!({ "accountId": "missing" }),
-        ),
-        (
-            "start_ai_chat",
-            serde_json::json!({ "accountId": "missing", "sessionId": "session", "question": "   " }),
-        ),
-        (
-            "start_ai_chat",
-            serde_json::json!({ "accountId": "missing", "sessionId": "session", "question": "what is the deadline" }),
-        ),
-    ]
+    let mut calls = vec![
+        ("set_ai_enabled", serde_json::json!({ "accountId": "missing", "enabled": true })),
+        ("set_ai_base_url", serde_json::json!({ "accountId": "missing", "baseUrl": "http://127.0.0.1/v1" })),
+        ("set_ai_api_key", serde_json::json!({ "accountId": "missing", "apiKey": "secret" })),
+        ("clear_ai_api_key", serde_json::json!({ "accountId": "missing" })),
+        ("test_ai_connection", serde_json::json!({ "accountId": "missing" })),
+        ("list_ai_models", serde_json::json!({ "accountId": "missing" })),
+        ("select_ai_chat_model", serde_json::json!({ "accountId": "missing", "model": "chat" })),
+        ("select_ai_embedding_model", serde_json::json!({ "accountId": "missing", "model": "embedding" })),
+        ("set_ai_thinking", serde_json::json!({ "accountId": "missing", "enabled": true })),
+        ("set_ai_context_window", serde_json::json!({ "accountId": "missing", "tokens": 32768 })),
+        ("start_ai_index", serde_json::json!({ "accountId": "missing" })),
+        ("cancel_ai_index", serde_json::json!({ "accountId": "missing" })),
+        ("rebuild_ai_index", serde_json::json!({ "accountId": "missing" })),
+        ("start_ai_chat", serde_json::json!({ "accountId": "missing", "sessionId": "session", "question": "   ", "openThreadId": null })),
+        ("start_ai_chat", serde_json::json!({ "accountId": "missing", "sessionId": "session", "question": "what is the deadline", "openThreadId": "thread-1" })),
+    ];
+    calls.shrink_to_fit();
+    calls
 }
 
 fn assert_auth_settings_avatar_and_queue_reachability(
@@ -688,6 +653,14 @@ fn configure_ai_through_ipc(
         (
             "select_ai_embedding_model",
             serde_json::json!({ "accountId": "ai-ipc", "model": "embedding" }),
+        ),
+        (
+            "set_ai_thinking",
+            serde_json::json!({ "accountId": "ai-ipc", "enabled": true }),
+        ),
+        (
+            "set_ai_context_window",
+            serde_json::json!({ "accountId": "ai-ipc", "tokens": 65536 }),
         ),
     ] {
         assert!(invoke(webview, command, body).is_ok(), "{command}");

@@ -1083,77 +1083,111 @@ fn assert_citation_sources_plan(connection: &rusqlite::Connection) {
     assert!(!plan_has(&sources_plan, "TEMP B-TREE"));
 }
 
-fn assert_lexical_and_recency_plans(connection: &rusqlite::Connection) {
-    let lexical_relevance_plan = query_plan(
+fn assert_ai_message_search_plans(connection: &rusqlite::Connection) {
+    let text_message_search_newest = query_plan(
         connection,
-        &format!(
-            "EXPLAIN QUERY PLAN {}",
-            RetrievalRepository::LEXICAL_RELEVANCE_SQL
-        ),
-    );
-    assert!(
-        plan_has(
-            &lexical_relevance_plan,
-            "SCAN message_search VIRTUAL TABLE INDEX 32:M4"
-        ),
-        "the lexical relevance read must drive from the rank-ordered match"
+        "EXPLAIN QUERY PLAN SELECT m.account_id,m.id,m.thread_id,m.rfc_message_id,m.sender,m.recipients,m.subject,m.sent_at,m.snippet,m.html_body,m.plain_body,m.has_attachments,m.is_unread,m.is_starred,m.history_id,m.truncated_body,m.html_presence,(SELECT COUNT(*) FROM message_attachments a WHERE a.account_id=m.account_id AND a.message_id=m.id) FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid WHERE message_search MATCH 'invoice' AND m.account_id='account' ORDER BY m.sent_at DESC,m.seq DESC LIMIT 10 OFFSET 0",
     );
     assert!(plan_has(
-        &lexical_relevance_plan,
+        &text_message_search_newest,
+        "SCAN message_search VIRTUAL TABLE INDEX 0:M4"
+    ));
+    assert!(plan_has(
+        &text_message_search_newest,
         "SEARCH m USING INTEGER PRIMARY KEY (rowid=?)"
     ));
-    assert!(
-        plan_has(
-            &lexical_relevance_plan,
-            "SEARCH ml USING COVERING INDEX message_labels_by_label (account_id=? AND label_id=? AND message_id=?)"
-        ),
-        "the folder filter must resolve its label once and probe membership on the covering index"
-    );
-    assert_eq!(temp_btree_count(&lexical_relevance_plan), 0);
+    assert_eq!(temp_btree_count(&text_message_search_newest), 1);
 
-    let lexical_chronological_plan = query_plan(
+    let text_message_search_oldest = query_plan(
         connection,
-        &format!(
-            "EXPLAIN QUERY PLAN {}",
-            RetrievalRepository::LEXICAL_CHRONOLOGICAL_SQL
-        ),
-    );
-    assert!(
-        plan_has(
-            &lexical_chronological_plan,
-            "SCAN message_search VIRTUAL TABLE INDEX 0:M4"
-        ),
-        "the lexical chronological read must still drive from the match, not from every message"
+        "EXPLAIN QUERY PLAN SELECT m.account_id,m.id FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid WHERE message_search MATCH 'invoice' AND m.account_id='account' ORDER BY m.sent_at ASC,m.seq ASC LIMIT 10 OFFSET 0",
     );
     assert!(plan_has(
-        &lexical_chronological_plan,
-        "SEARCH m USING INTEGER PRIMARY KEY (rowid=?)"
+        &text_message_search_oldest,
+        "SCAN message_search VIRTUAL TABLE INDEX 0:M4"
     ));
-    assert_recency_plans(connection);
+    assert_eq!(temp_btree_count(&text_message_search_oldest), 1);
+
+    for order in ["DESC", "ASC"] {
+        let filter_only_plan = query_plan(
+            connection,
+            &format!(
+                "EXPLAIN QUERY PLAN SELECT m.account_id,m.id,(SELECT COUNT(*) FROM message_attachments a WHERE a.account_id=m.account_id AND a.message_id=m.id) FROM messages m WHERE m.account_id='account' AND m.is_unread=1 ORDER BY m.sent_at {order},m.seq {order} LIMIT 10 OFFSET 0"
+            ),
+        );
+        assert!(plan_has(
+            &filter_only_plan,
+            "SEARCH m USING INDEX messages_by_sent_at (account_id=?)"
+        ));
+        assert!(!plan_has(&filter_only_plan, "SCAN m"));
+        assert_eq!(temp_btree_count(&filter_only_plan), 0);
+    }
 }
 
-fn assert_recency_plans(connection: &rusqlite::Connection) {
-    for sql in [
-        RetrievalRepository::RECENCY_DESCENDING_SQL,
-        RetrievalRepository::RECENCY_ASCENDING_SQL,
-    ] {
-        let recency_plan = query_plan(connection, &format!("EXPLAIN QUERY PLAN {sql}"));
-        assert!(
-            plan_has(
-                &recency_plan,
-                "SEARCH m USING INDEX messages_by_sent_at (account_id=? AND sent_at>? AND sent_at<?)"
-            ),
-            "the filter-only read must seek to the requested date window and take its order from the index, not filter and sort"
-        );
-        assert!(
-            plan_has(
-                &recency_plan,
-                "SEARCH ml USING COVERING INDEX message_labels_by_label (account_id=? AND label_id=? AND message_id=?)"
-            ),
-            "the folder filter must resolve its label once and probe membership on the covering index"
-        );
-        assert_eq!(temp_btree_count(&recency_plan), 0);
-    }
+fn assert_ai_count_and_contact_plans(connection: &rusqlite::Connection) {
+    let text_count_plan = query_plan(
+        connection,
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid WHERE message_search MATCH 'invoice' AND m.account_id='account'",
+    );
+    assert!(plan_has(
+        &text_count_plan,
+        "SCAN message_search VIRTUAL TABLE INDEX 0:M4"
+    ));
+    assert_eq!(temp_btree_count(&text_count_plan), 0);
+
+    let filter_count_plan = query_plan(
+        connection,
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM messages m WHERE m.account_id='account' AND m.is_unread=1",
+    );
+    assert!(
+        filter_count_plan
+            .iter()
+            .any(|step| step.contains("SEARCH m USING") && step.contains("(account_id=?)")),
+        "filter-only message count must stay on an account-prefixed index: {filter_count_plan:?}"
+    );
+    assert!(!plan_has(&filter_count_plan, "SCAN m"));
+    assert_eq!(temp_btree_count(&filter_count_plan), 0);
+
+    let message_overview_plan = query_plan(
+        connection,
+        "EXPLAIN QUERY PLAN SELECT (SELECT COUNT(*) FROM messages WHERE account_id=?1),(SELECT sent_at FROM messages WHERE account_id=?1 ORDER BY sent_at ASC LIMIT 1),(SELECT sent_at FROM messages WHERE account_id=?1 ORDER BY sent_at DESC LIMIT 1)",
+    );
+    assert!(plan_has(
+        &message_overview_plan,
+        "SEARCH messages USING COVERING INDEX messages_by_sent_at (account_id=?)"
+    ));
+    assert!(!plan_has(&message_overview_plan, "SCAN messages"));
+    assert_eq!(temp_btree_count(&message_overview_plan), 0);
+
+    let thread_count_plan = query_plan(
+        connection,
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM threads WHERE account_id=?1",
+    );
+    assert!(
+        thread_count_plan
+            .iter()
+            .any(|step| step.contains("SEARCH threads USING COVERING INDEX")
+                && step.contains("(account_id=?)")),
+        "thread count must stay on an account-prefixed covering index: {thread_count_plan:?}"
+    );
+    assert!(!plan_has(&thread_count_plan, "SCAN threads"));
+    assert_eq!(temp_btree_count(&thread_count_plan), 0);
+
+    let contact_name_plan = query_plan(
+        connection,
+        "EXPLAIN QUERY PLAN SELECT account_id,address,display_name,frequency,last_seen_at FROM contacts INDEXED BY contacts_lookup WHERE account_id=?1 AND (address LIKE ?2 ESCAPE '\\' OR display_name LIKE ?3 ESCAPE '\\') ORDER BY frequency DESC,last_seen_at DESC,address ASC LIMIT 10",
+    );
+    assert!(plan_has(
+        &contact_name_plan,
+        "SEARCH contacts USING INDEX contacts_lookup (account_id=?)"
+    ));
+    assert!(!plan_has(&contact_name_plan, "SCAN contacts"));
+    assert_eq!(temp_btree_count(&contact_name_plan), 1);
+}
+
+fn assert_ai_tool_read_plans(connection: &rusqlite::Connection) {
+    assert_ai_message_search_plans(connection);
+    assert_ai_count_and_contact_plans(connection);
 }
 
 #[test]
@@ -1165,7 +1199,7 @@ fn hot_queries_use_their_purpose_built_indexes_without_avoidable_sorts() {
     assert_message_and_operation_plans(&connection);
     assert_operation_and_search_plans(&connection);
     assert_vector_retrieval_plans(&connection);
-    assert_lexical_and_recency_plans(&connection);
+    assert_ai_tool_read_plans(&connection);
 }
 
 fn assert_rowid_table_key(connection: &rusqlite::Connection, table: &str, former_key: &[&str]) {

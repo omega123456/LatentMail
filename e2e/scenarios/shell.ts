@@ -2,6 +2,8 @@ import { expect } from '@playwright/test';
 import { formatISO, parseISO } from 'date-fns';
 import { installPlaywrightIpc } from '../helpers';
 import {
+  playwrightAiChatAgentStepsQuestion,
+  playwrightAiChatAgentStepsStream,
   playwrightAiChatQuestion,
   playwrightAiChatReadyConfigs,
   playwrightAiChatReadyIndexStatuses,
@@ -14,8 +16,44 @@ import {
   playwrightSidebarAccounts,
   playwrightUpdateAvailable,
 } from '@/tests/playwright-fixtures';
+import type { AiChatEvent, AiChatEventIdentity } from '@/lib/types/ipc';
+import type { Page } from '@playwright/test';
 import { screenshot, toggleTheme } from './shared';
 import type { ScreenshotScenario } from './shared';
+
+async function runAiChatScenario(
+  page: Page,
+  question: string,
+  buildStream: (identity: AiChatEventIdentity) => AiChatEvent[],
+) {
+  await page.clock.setFixedTime(parseISO('2026-08-17T12:00:00'));
+  await installPlaywrightIpc(page, {
+    overrides: {
+      list_accounts: [playwrightMailAccount],
+      read_ai_configs: playwrightAiChatReadyConfigs,
+      read_ai_index_status: playwrightAiChatReadyIndexStatuses,
+    },
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'AI assistant' }).click();
+  await page.getByLabel('Ask a question').fill(question);
+  await page.getByRole('button', { name: 'Send question' }).click();
+  const identity = await page.evaluate(() => {
+    const call = (window.__LATENTMAIL_PLAYWRIGHT_IPC_CALLS__ ?? []).find(
+      (entry) => entry.command === 'start_ai_chat',
+    );
+    return call?.request as { accountId: string; sessionId: string };
+  });
+  await page.evaluate(
+    (events) =>
+      events.forEach((event) => window.__LATENTMAIL_PLAYWRIGHT_EMIT__?.('ai-chat://event', event)),
+    buildStream({
+      requestId: playwrightAiChatRequestId,
+      sessionId: identity.sessionId,
+      accountId: identity.accountId,
+    }),
+  );
+}
 
 export const shellScenarios: ScreenshotScenario[] = [
   {
@@ -185,40 +223,32 @@ export const shellScenarios: ScreenshotScenario[] = [
   {
     name: 'ai assistant panel',
     run: async (page, theme) => {
-      await page.clock.setFixedTime(parseISO('2026-08-17T12:00:00'));
-      await installPlaywrightIpc(page, {
-        overrides: {
-          list_accounts: [playwrightMailAccount],
-          read_ai_configs: playwrightAiChatReadyConfigs,
-          read_ai_index_status: playwrightAiChatReadyIndexStatuses,
-        },
-      });
-      await page.goto('/');
-      await page.getByRole('button', { name: 'AI assistant' }).click();
-      await page.getByLabel('Ask a question').fill(playwrightAiChatQuestion);
-      await page.getByRole('button', { name: 'Send question' }).click();
-      const identity = await page.evaluate(() => {
-        const call = (window.__LATENTMAIL_PLAYWRIGHT_IPC_CALLS__ ?? []).find(
-          (entry) => entry.command === 'start_ai_chat',
-        );
-        return call?.request as { accountId: string; sessionId: string };
-      });
-      await page.evaluate(
-        (events) =>
-          events.forEach((event) =>
-            window.__LATENTMAIL_PLAYWRIGHT_EMIT__?.('ai-chat://event', event),
-          ),
-        playwrightAiChatStream({
-          requestId: playwrightAiChatRequestId,
-          sessionId: identity.sessionId,
-          accountId: identity.accountId,
-        }),
-      );
+      await runAiChatScenario(page, playwrightAiChatQuestion, playwrightAiChatStream);
       await expect(page.getByRole('button', { name: /Harbor Insurance/ })).toBeVisible();
       await screenshot(
         page,
         page.getByRole('region', { name: 'AI assistant' }),
         'ai-assistant-panel',
+        theme,
+      );
+    },
+  },
+  {
+    name: 'ai assistant agent steps',
+    run: async (page, theme) => {
+      await page.setViewportSize({ width: 1280, height: 1100 });
+      await runAiChatScenario(
+        page,
+        playwrightAiChatAgentStepsQuestion,
+        playwrightAiChatAgentStepsStream,
+      );
+      await expect(page.getByText('Earlier messages summarised')).toBeVisible();
+      await expect(page.getByRole('button', { name: /Thought for 3 s/ })).toBeVisible();
+      await expect(page.getByText(/This file is an image/)).toBeVisible();
+      await screenshot(
+        page,
+        page.getByRole('region', { name: 'AI assistant' }),
+        'ai-assistant-agent-steps',
         theme,
       );
     },

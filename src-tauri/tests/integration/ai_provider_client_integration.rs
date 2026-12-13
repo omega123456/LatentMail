@@ -64,7 +64,8 @@ async fn provider_parses_tolerant_model_embedding_and_chat_responses() {
             .chat_completion(ChatCompletionRequest {
                 model: "chat",
                 messages: serde_json::json!([]),
-                response_format: None
+                response_format: None,
+                max_tokens: None,
             })
             .await
             .unwrap(),
@@ -132,6 +133,7 @@ async fn provider_classifies_authentication_server_and_malformed_responses_witho
                     model: "chat",
                     messages: serde_json::json!([]),
                     response_format: None,
+                    max_tokens: None,
                 })
                 .await
                 .unwrap_err(),
@@ -200,6 +202,7 @@ async fn request_chat_answer(provider: &Provider) -> String {
             model: "chat",
             messages: serde_json::json!([]),
             response_format: None,
+            max_tokens: None,
         })
         .await
         .unwrap()
@@ -279,7 +282,8 @@ async fn a_rejection_whose_body_is_not_an_openai_error_object_still_steps_the_re
                 .chat_completion(ChatCompletionRequest {
                     model: "chat",
                     messages: serde_json::json!([]),
-                    response_format: None
+                    response_format: None,
+                    max_tokens: None,
                 })
                 .await
                 .unwrap(),
@@ -421,7 +425,8 @@ async fn a_successful_completion_that_carries_no_choice_is_an_invalid_response()
             .chat_completion(ChatCompletionRequest {
                 model: "chat",
                 messages: serde_json::json!([]),
-                response_format: None
+                response_format: None,
+                max_tokens: None,
             })
             .await
             .unwrap_err(),
@@ -448,7 +453,8 @@ async fn a_completion_whose_reasoning_exhausts_the_token_limit_names_the_reasoni
             .chat_completion(ChatCompletionRequest {
                 model: "chat",
                 messages: serde_json::json!([]),
-                response_format: None
+                response_format: None,
+                max_tokens: None,
             })
             .await
             .unwrap_err(),

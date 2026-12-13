@@ -1,7 +1,20 @@
 use rusqlite::{params, Connection, Result};
 
-use crate::search::query::fts_quote;
 use crate::storage::EmbeddingRepository;
+
+pub const CANDIDATE_BUDGET: i64 = 1360;
+pub const SIMILARITY_FLOOR: f64 = 0.5;
+
+pub fn similarity_from_distance(distance: f64) -> f64 {
+    1.0 - distance
+}
+
+pub fn passage_body(chunk_index: usize, raw: &str) -> &str {
+    if chunk_index == 0 {
+        return raw.split_once("\n\n").map_or(raw, |(_, rest)| rest);
+    }
+    raw
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RetrievalFilters {
@@ -47,20 +60,6 @@ pub struct PassageSource {
     pub is_unread: bool,
 }
 
-pub struct LexicalQuery<'a> {
-    pub account_id: &'a str,
-    pub question: &'a str,
-    pub limit: i64,
-    pub filters: &'a RetrievalFilters,
-}
-
-pub struct RecencyQuery<'a> {
-    pub account_id: &'a str,
-    pub limit: i64,
-    pub filters: &'a RetrievalFilters,
-    pub ascending: bool,
-}
-
 pub struct CandidateQuery<'a> {
     pub account_id: &'a str,
     pub vector: &'a [f32],
@@ -74,155 +73,9 @@ const CANDIDATE_SQL: &str = "SELECT e.message_seq,e.chunk_index,v.distance,m.sen
 
 const FILTERED_CANDIDATE_SQL: &str = "{candidates} AND v.rowid IN (SELECT c.seq FROM message_embeddings c CROSS JOIN messages f ON f.seq=c.message_seq WHERE c.account_id=?3 AND (?4 IS NULL OR f.sent_at>=?4) AND (?5 IS NULL OR f.sent_at<=?5) AND (?6 IS NULL OR f.sender LIKE '%'||?6||'%') AND (?7 IS NULL OR f.recipients LIKE '%'||?7||'%') AND (?8 IS NULL OR EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON l.account_id=ml.account_id AND l.id=ml.label_id WHERE ml.account_id=f.account_id AND ml.message_id=f.id AND l.name=?8)) AND (?9 IS NULL OR f.has_attachments=?9) AND (?10 IS NULL OR f.is_unread=?10) AND (?11 IS NULL OR f.is_starred=?11))";
 
-const STOP_WORDS: &[&str] = &[
-    "about", "after", "all", "also", "am", "an", "and", "any", "are", "as", "at", "be", "been",
-    "before", "but", "by", "can", "could", "did", "do", "does", "for", "from", "get", "got", "had",
-    "has", "have", "he", "her", "him", "his", "how", "if", "in", "into", "is", "it", "its", "just",
-    "like", "many", "may", "me", "more", "most", "much", "must", "my", "no", "not", "now", "of",
-    "off", "on", "one", "only", "or", "our", "out", "over", "own", "please", "said", "same", "she",
-    "should", "show", "since", "so", "some", "such", "tell", "than", "that", "the", "their",
-    "them", "then", "there", "these", "they", "this", "those", "through", "to", "too", "under",
-    "until", "up", "us", "use", "very", "was", "way", "we", "were", "what", "when", "where",
-    "which", "while", "who", "why", "will", "with", "would", "you", "your",
-];
-
-macro_rules! lexical_sql {
-    ($ordering:literal) => {
-        concat!(
-            "SELECT message_search.rowid ",
-            "FROM message_search ",
-            "CROSS JOIN messages m ON m.seq=message_search.rowid ",
-            "WHERE message_search MATCH ?1 ",
-            "AND m.account_id=?2 ",
-            "AND m.sent_at>=COALESCE(?3,-9223372036854775808) ",
-            "AND m.sent_at<=COALESCE(?4,9223372036854775807) ",
-            "AND (?5 IS NULL OR m.sender LIKE '%'||?5||'%') ",
-            "AND (?6 IS NULL OR m.recipients LIKE '%'||?6||'%') ",
-            "AND (?7 IS NULL OR EXISTS (SELECT 1 FROM message_labels ml ",
-            "WHERE ml.account_id=m.account_id AND ml.message_id=m.id ",
-            "AND ml.label_id IN (SELECT l.id FROM labels l ",
-            "WHERE l.account_id=?2 AND l.name=?7))) ",
-            "AND (?8 IS NULL OR m.has_attachments=?8) ",
-            "AND (?9 IS NULL OR m.is_unread=?9) ",
-            "AND (?10 IS NULL OR m.is_starred=?10) ",
-            $ordering,
-            " LIMIT ?11"
-        )
-    };
-}
-
-macro_rules! recency_sql {
-    ($ordering:literal) => {
-        concat!(
-            "SELECT m.seq ",
-            "FROM messages m ",
-            "WHERE m.account_id=?1 ",
-            "AND m.sent_at>=COALESCE(?2,-9223372036854775808) ",
-            "AND m.sent_at<=COALESCE(?3,9223372036854775807) ",
-            "AND (?4 IS NULL OR m.sender LIKE '%'||?4||'%') ",
-            "AND (?5 IS NULL OR m.recipients LIKE '%'||?5||'%') ",
-            "AND (?6 IS NULL OR EXISTS (SELECT 1 FROM message_labels ml ",
-            "WHERE ml.account_id=m.account_id AND ml.message_id=m.id ",
-            "AND ml.label_id IN (SELECT l.id FROM labels l ",
-            "WHERE l.account_id=?1 AND l.name=?6))) ",
-            "AND (?7 IS NULL OR m.has_attachments=?7) ",
-            "AND (?8 IS NULL OR m.is_unread=?8) ",
-            "AND (?9 IS NULL OR m.is_starred=?9) ",
-            $ordering,
-            " LIMIT ?10"
-        )
-    };
-}
-
 const SOURCES_SQL: &str = "SELECT m.seq,m.id,m.thread_id,m.sender,m.recipients,m.subject,m.sent_at,m.plain_body,m.html_body,m.truncated_body,m.has_attachments,(SELECT COUNT(*) FROM message_attachments a WHERE a.account_id=m.account_id AND a.message_id=m.id),m.is_starred,m.is_unread FROM json_each(?2) r CROSS JOIN messages m ON m.seq=r.value WHERE m.account_id=?1";
 
 impl RetrievalRepository {
-    pub const LEXICAL_RELEVANCE_SQL: &'static str = lexical_sql!("ORDER BY rank");
-    pub const LEXICAL_CHRONOLOGICAL_SQL: &'static str = lexical_sql!("ORDER BY m.sent_at ASC");
-    pub const RECENCY_DESCENDING_SQL: &'static str = recency_sql!("ORDER BY m.sent_at DESC");
-    pub const RECENCY_ASCENDING_SQL: &'static str = recency_sql!("ORDER BY m.sent_at ASC");
-
-    pub fn match_expression(question: &str) -> Option<String> {
-        let terms: Vec<String> = question
-            .to_lowercase()
-            .split(|character: char| !character.is_alphanumeric())
-            .filter(|token| token.chars().count() > 1 && !STOP_WORDS.contains(token))
-            .map(fts_quote)
-            .collect();
-        if terms.is_empty() {
-            return None;
-        }
-        Some(terms.join(" OR "))
-    }
-
-    pub fn lexical_relevance(
-        connection: &Connection,
-        query: &LexicalQuery<'_>,
-    ) -> Result<Vec<i64>> {
-        Self::lexical(connection, Self::LEXICAL_RELEVANCE_SQL, query)
-    }
-
-    pub fn lexical_chronological(
-        connection: &Connection,
-        query: &LexicalQuery<'_>,
-    ) -> Result<Vec<i64>> {
-        Self::lexical(connection, Self::LEXICAL_CHRONOLOGICAL_SQL, query)
-    }
-
-    fn recency_sql(ascending: bool) -> &'static str {
-        if ascending {
-            return Self::RECENCY_ASCENDING_SQL;
-        }
-        Self::RECENCY_DESCENDING_SQL
-    }
-
-    pub fn recency(connection: &Connection, query: &RecencyQuery<'_>) -> Result<Vec<i64>> {
-        let sql = Self::recency_sql(query.ascending);
-        let mut statement = connection.prepare_cached(sql)?;
-        statement
-            .query_map(
-                params![
-                    query.account_id,
-                    query.filters.date_from,
-                    query.filters.date_to,
-                    query.filters.sender,
-                    query.filters.recipient,
-                    query.filters.folder,
-                    query.filters.has_attachment,
-                    query.filters.is_read.map(|read| !read),
-                    query.filters.is_starred,
-                    query.limit,
-                ],
-                |row| row.get(0),
-            )?
-            .collect()
-    }
-
-    fn lexical(connection: &Connection, sql: &str, query: &LexicalQuery<'_>) -> Result<Vec<i64>> {
-        let Some(expression) = Self::match_expression(query.question) else {
-            return Ok(Vec::new());
-        };
-        let mut statement = connection.prepare_cached(sql)?;
-        statement
-            .query_map(
-                params![
-                    expression,
-                    query.account_id,
-                    query.filters.date_from,
-                    query.filters.date_to,
-                    query.filters.sender,
-                    query.filters.recipient,
-                    query.filters.folder,
-                    query.filters.has_attachment,
-                    query.filters.is_read.map(|read| !read),
-                    query.filters.is_starred,
-                    query.limit,
-                ],
-                |row| row.get(0),
-            )?
-            .collect()
-    }
-
     pub fn candidate_sql(table: &str, filtered: bool) -> String {
         let candidates = CANDIDATE_SQL.replace("{table}", table);
         if filtered {
@@ -305,13 +158,6 @@ impl RetrievalRepository {
                     is_unread: row.get(13)?,
                 })
             })?
-            .collect()
-    }
-
-    pub fn folder_names(connection: &Connection, account_id: &str) -> Result<Vec<String>> {
-        connection
-            .prepare_cached("SELECT name FROM labels WHERE account_id=?1 ORDER BY id")?
-            .query_map([account_id], |row| row.get(0))?
             .collect()
     }
 }
