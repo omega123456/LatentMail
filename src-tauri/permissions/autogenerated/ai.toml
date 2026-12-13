@@ -24,6 +24,11 @@ description = "Enables removing an account AI API key."
 commands.allow = ["clear_ai_api_key"]
 
 [[permission]]
+identifier = "allow-clear-ai-embedding-endpoint"
+description = "Enables removing an account's separate AI embedding endpoint."
+commands.allow = ["clear_ai_embedding_endpoint"]
+
+[[permission]]
 identifier = "allow-test-ai-connection"
 description = "Enables testing an account AI provider."
 commands.allow = ["test_ai_connection"]

@@ -1,3 +1,4 @@
+use latentmail_lib::ai::{AiEndpoint, EndpointTarget};
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -261,7 +262,10 @@ async fn configure_ready_account(
         .set_base_url(
             app.handle(),
             BaseUrlUpdate {
-                account_id: "acc-1".into(),
+                target: EndpointTarget {
+                    account_id: "acc-1".into(),
+                    endpoint: AiEndpoint::Shared,
+                },
                 base_url: base_url.to_owned(),
             },
         )

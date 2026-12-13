@@ -24,7 +24,7 @@ const ComposeOverlay = lazyWithDelayedFallback(() =>
 );
 
 function AccountConnectionPoll({ accountId }: { accountId: string }) {
-  useAiConnectionQuery(accountId);
+  useAiConnectionQuery(accountId, 'shared');
   return null;
 }
 

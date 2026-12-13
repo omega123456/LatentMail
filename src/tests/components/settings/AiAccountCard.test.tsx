@@ -15,10 +15,12 @@ it('keeps disabled account configuration hidden', () => {
         displayName: 'Person',
         enabled: false,
         baseUrl: null,
+        embeddingBaseUrl: null,
         chatModel: null,
         embeddingModel: null,
         embeddingDimensions: null,
         hasApiKey: false,
+        hasEmbeddingApiKey: false,
         indexPaused: false,
         thinkingEnabled: false,
         contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
@@ -32,7 +34,7 @@ it('keeps disabled account configuration hidden', () => {
   expect(screen.queryByText('Assistant')).toBeNull();
 });
 
-it('places the Assistant subsection between Models and Index when AI is enabled', () => {
+it('places the embedding endpoint after Connection and Assistant between Models and Index', () => {
   const { container } = renderWithQueryClient(
     <AiAccountCard
       expanded
@@ -42,10 +44,12 @@ it('places the Assistant subsection between Models and Index when AI is enabled'
         displayName: 'Person',
         enabled: true,
         baseUrl: 'http://localhost:11434/v1',
+        embeddingBaseUrl: null,
         chatModel: 'qwen3-14b',
         embeddingModel: 'nomic-embed-text',
         embeddingDimensions: 768,
         hasApiKey: false,
+        hasEmbeddingApiKey: false,
         indexPaused: false,
         thinkingEnabled: true,
         contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
@@ -55,5 +59,13 @@ it('places the Assistant subsection between Models and Index when AI is enabled'
     />,
   );
   const headings = Array.from(container.querySelectorAll('h3')).map((node) => node.textContent);
-  expect(headings).toEqual(['Connection', 'Models', 'Assistant', 'Index']);
+  expect(headings).toEqual([
+    'Connection',
+    'Embedding endpoint',
+    'Models',
+    'Chat model',
+    'Embedding model',
+    'Assistant',
+    'Index',
+  ]);
 });

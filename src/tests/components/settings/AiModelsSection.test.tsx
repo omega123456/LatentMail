@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { AiModelsSection } from '@/components/settings/AiModelsSection';
 import { ipc } from '@/tests/ipc-mock';
 import { renderWithQueryClient } from '@/tests/render-with-query-client';
+import { captureConsole } from '@/tests/console';
 
 const MODEL_PICKER_COUNT = 2;
 
@@ -20,6 +21,7 @@ it('renders an account model catalogue', async () => {
     <AiModelsSection
       accountId="account"
       accountEmail="ada@example.com"
+      embeddingEndpoint="shared"
       chatModel={null}
       embeddingModel={null}
       embeddingDimensions={null}
@@ -43,6 +45,7 @@ it('warns before changing an indexed embedding model', async () => {
     <AiModelsSection
       accountId="account"
       accountEmail="ada@example.com"
+      embeddingEndpoint="shared"
       chatModel={null}
       embeddingModel="old"
       embeddingDimensions={1536}
@@ -85,6 +88,7 @@ it('changes an embedding model without confirmation when only eligible mail exis
     <AiModelsSection
       accountId="account"
       accountEmail="ada@example.com"
+      embeddingEndpoint="shared"
       chatModel={null}
       embeddingModel="old"
       embeddingDimensions={1536}
@@ -120,6 +124,7 @@ it('does not claim a partial index has a running build to cancel', async () => {
     <AiModelsSection
       accountId="account"
       accountEmail="ada@example.com"
+      embeddingEndpoint="shared"
       chatModel={null}
       embeddingModel="old"
       embeddingDimensions={1536}
@@ -161,6 +166,7 @@ it('shows the embedding model loading while the provider reads its vector length
     <AiModelsSection
       accountId="account"
       accountEmail="ada@example.com"
+      embeddingEndpoint="shared"
       chatModel={null}
       embeddingModel="old"
       embeddingDimensions={1536}
@@ -177,4 +183,55 @@ it('shows the embedding model loading while the provider reads its vector length
   expect(
     screen.getByRole('combobox', { name: 'Embedding model for ada@example.com' }),
   ).toBeEnabled();
+});
+
+it('lists embedding models from a separate embedding endpoint', async () => {
+  const user = userEvent.setup();
+  ipc.override('list_ai_models', (request) =>
+    request.endpoint === 'embedding'
+      ? [{ id: 'remote-vectors', ownedBy: 'owner' }]
+      : [{ id: 'local-chat', ownedBy: 'owner' }],
+  );
+  renderWithQueryClient(
+    <AiModelsSection
+      accountId="account"
+      accountEmail="ada@example.com"
+      embeddingEndpoint="embedding"
+      chatModel={null}
+      embeddingModel={null}
+      embeddingDimensions={null}
+      onChanged={() => undefined}
+    />,
+  );
+  await user.click(
+    await screen.findByRole('combobox', { name: 'Embedding model for ada@example.com' }),
+  );
+  expect(screen.getByRole('option', { name: /remote-vectors/ })).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: /local-chat/ })).toBeNull();
+});
+
+it('reports a failed scan under the picker whose endpoint failed', async () => {
+  const consoleError = captureConsole('error');
+  ipc.override('list_ai_models', (request) => {
+    if (request.endpoint === 'embedding') throw new Error('Embedding endpoint offline');
+    return [{ id: 'local-chat', ownedBy: 'owner' }];
+  });
+  renderWithQueryClient(
+    <AiModelsSection
+      accountId="account"
+      accountEmail="ada@example.com"
+      embeddingEndpoint="embedding"
+      chatModel={null}
+      embeddingModel={null}
+      embeddingDimensions={null}
+      onChanged={() => undefined}
+    />,
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't scan models.");
+  expect(
+    screen.getByRole('combobox', { name: 'Chat model for ada@example.com' }),
+  ).toBeInTheDocument();
+  expect(consoleError).toHaveBeenCalledWith(
+    'ipc list_ai_models failed: Embedding endpoint offline',
+  );
 });

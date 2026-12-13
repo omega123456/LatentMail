@@ -6,6 +6,7 @@ mod ai_command_failures_integration;
 mod ai_commands_integration;
 mod ai_config_integration;
 mod ai_credentials_integration;
+mod ai_embedding_endpoint_integration;
 mod ai_embedding_repository_integration;
 mod ai_harness_compaction_integration;
 mod ai_harness_end_to_end_integration;

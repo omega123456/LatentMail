@@ -124,7 +124,10 @@ pub async fn start_with<R: Runtime>(
     };
     let context_window = usize::try_from(account_config.context_window_tokens)
         .unwrap_or(usize::try_from(DEFAULT_CONTEXT_WINDOW_TOKENS).unwrap_or(32_768));
-    let provider = input.service.provider_for(input.request.account_id).await?;
+    let provider = input
+        .service
+        .chat_provider(input.request.account_id)
+        .await?;
     let run = input.service.session().begin(SessionBeginRequest {
         account_id: input.request.account_id,
         session_id: input.request.session_id,

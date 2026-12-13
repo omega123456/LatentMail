@@ -501,7 +501,7 @@ async fn embed_query<R: Runtime>(
         .ok_or_else(|| embedding_failure("no embedding model is configured"))?;
     let provider = context
         .service
-        .provider_for(&context.account_id)
+        .embedding_provider(&context.account_id)
         .await
         .map_err(embedding_failure)?;
     let vector = provider

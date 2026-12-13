@@ -1,10 +1,13 @@
 pub mod chunker;
 pub mod commands;
 pub mod credentials;
+pub mod endpoint;
 pub mod harness;
 pub mod index;
 pub mod provider;
 pub mod tools;
+
+pub use endpoint::AiEndpoint;
 
 use crate::storage::{
     AccountAiConfigRepository, AccountRepository, Storage, DEFAULT_CONTEXT_WINDOW_TOKENS,
@@ -92,13 +95,19 @@ pub struct EnabledUpdate {
     pub enabled: bool,
 }
 
-pub struct BaseUrlUpdate {
+#[derive(Clone)]
+pub struct EndpointTarget {
     pub account_id: String,
+    pub endpoint: AiEndpoint,
+}
+
+pub struct BaseUrlUpdate {
+    pub target: EndpointTarget,
     pub base_url: String,
 }
 
 pub struct ApiKeyUpdate {
-    pub account_id: String,
+    pub target: EndpointTarget,
     pub api_key: String,
 }
 
@@ -160,10 +169,12 @@ pub struct AiConfigDto {
     pub display_name: String,
     pub enabled: bool,
     pub base_url: Option<String>,
+    pub embedding_base_url: Option<String>,
     pub chat_model: Option<String>,
     pub embedding_model: Option<String>,
     pub embedding_dimensions: Option<i64>,
     pub has_api_key: bool,
+    pub has_embedding_api_key: bool,
     pub index_paused: bool,
     pub thinking_enabled: bool,
     pub context_window_tokens: i64,
@@ -257,24 +268,28 @@ impl AiService {
             .map(|_| ())
     }
 
-    pub async fn provider_for(&self, account_id: &str) -> Result<provider::Provider, String> {
+    pub async fn chat_provider(&self, account_id: &str) -> Result<provider::Provider, String> {
         let config = self.config_for(account_id).await?;
-        let base_url = config
-            .base_url
-            .ok_or_else(|| "Save an API root first".to_owned())?;
-        provider::Provider::new(&base_url, credentials::load(account_id)?)
+        AiEndpoint::Shared.provider(&config)
     }
 
-    pub async fn test_connection(&self, account_id: &str) -> Result<usize, String> {
-        Ok(self.list_models(account_id).await?.len())
+    pub async fn embedding_provider(&self, account_id: &str) -> Result<provider::Provider, String> {
+        let config = self.config_for(account_id).await?;
+        AiEndpoint::serving_embeddings(&config).provider(&config)
+    }
+
+    pub async fn test_connection(&self, target: &EndpointTarget) -> Result<usize, String> {
+        Ok(self.list_models(target).await?.len())
     }
 
     pub async fn list_models(
         &self,
-        account_id: &str,
+        target: &EndpointTarget,
     ) -> Result<Vec<provider::ProviderModel>, String> {
-        self.provider_for(account_id)
-            .await?
+        let config = self.config_for(&target.account_id).await?;
+        target
+            .endpoint
+            .provider(&config)?
             .models()
             .await
             .map_err(|error| error.to_string())
@@ -288,18 +303,36 @@ impl AiService {
         if update.api_key.is_empty() {
             return Err("API key cannot be empty".to_owned());
         }
-        self.require_account(&update.account_id).await?;
-        credentials::save(&update.account_id, &update.api_key)?;
-        emit_config_changed(app, &update.account_id)
+        let target = &update.target;
+        self.require_account(&target.account_id).await?;
+        credentials::save(target.endpoint, &target.account_id, &update.api_key)?;
+        emit_config_changed(app, &target.account_id)
     }
 
     pub async fn clear_api_key<R: Runtime>(
         &self,
         app: &AppHandle<R>,
+        target: EndpointTarget,
+    ) -> Result<(), String> {
+        self.require_account(&target.account_id).await?;
+        credentials::clear(target.endpoint, &target.account_id)?;
+        emit_config_changed(app, &target.account_id)
+    }
+
+    pub async fn clear_embedding_endpoint<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
         account_id: &str,
     ) -> Result<(), String> {
         self.require_account(account_id).await?;
-        credentials::clear(account_id)?;
+        let id = account_id.to_owned();
+        self.storage
+            .run(move |connection| {
+                AccountAiConfigRepository::set_embedding_base_url(connection, &id, None)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        credentials::clear(AiEndpoint::Embedding, account_id)?;
         emit_config_changed(app, account_id)
     }
 
@@ -332,12 +365,12 @@ impl AiService {
         update: BaseUrlUpdate,
     ) -> Result<(), String> {
         let root = provider::api_root(&update.base_url)?.to_string();
-        let id = update.account_id.clone();
+        let target = update.target.clone();
         self.storage
-            .run(move |connection| AccountAiConfigRepository::set_base_url(connection, &id, &root))
+            .run(move |connection| save_endpoint_root(connection, &target, &root))
             .await
             .map_err(|error| error.to_string())?;
-        emit_config_changed(app, &update.account_id)
+        emit_config_changed(app, &update.target.account_id)
     }
 
     pub async fn set_chat_model<R: Runtime>(
@@ -428,7 +461,7 @@ impl AiService {
         request: SelectEmbeddingRequest,
     ) -> Result<(), String> {
         let vector = self
-            .provider_for(&request.account_id)
+            .embedding_provider(&request.account_id)
             .await?
             .embed(
                 &request.model,
@@ -529,9 +562,11 @@ impl AiService {
         if self.needs_rebuild(account_id).await? {
             return Ok(false);
         }
+        let embedding_endpoint = AiEndpoint::serving_embeddings(&config);
+        let has_embedding_root = embedding_endpoint.configured_root(&config).is_some();
         Ok(config.enabled
             && !config.index_paused
-            && config.base_url.is_some()
+            && has_embedding_root
             && config.embedding_model.is_some()
             && config.embedding_dimensions.is_some())
     }
@@ -546,18 +581,40 @@ impl AiService {
     }
 }
 
+fn save_endpoint_root(
+    connection: &rusqlite::Connection,
+    target: &EndpointTarget,
+    root: &str,
+) -> rusqlite::Result<()> {
+    let account_id = target.account_id.as_str();
+    match target.endpoint {
+        AiEndpoint::Shared => AccountAiConfigRepository::set_base_url(connection, account_id, root),
+        AiEndpoint::Embedding => {
+            AccountAiConfigRepository::set_embedding_base_url(connection, account_id, Some(root))
+        }
+    }
+}
+
+fn has_api_key(endpoint: AiEndpoint, account_id: &str) -> bool {
+    credentials::load(endpoint, account_id)
+        .unwrap_or(None)
+        .is_some()
+}
+
 fn build_config_dto(
     account: crate::storage::Account,
     lookup: &HashMap<String, crate::storage::AccountAiConfig>,
 ) -> AiConfigDto {
     let config = lookup.get(&account.id);
     AiConfigDto {
-        has_api_key: credentials::load(&account.id).unwrap_or(None).is_some(),
+        has_api_key: has_api_key(AiEndpoint::Shared, &account.id),
+        has_embedding_api_key: has_api_key(AiEndpoint::Embedding, &account.id),
         account_id: account.id,
         email: account.email,
         display_name: account.display_name,
         enabled: config.is_some_and(|value| value.enabled),
         base_url: config.and_then(|value| value.base_url.clone()),
+        embedding_base_url: config.and_then(|value| value.embedding_base_url.clone()),
         chat_model: config.and_then(|value| value.chat_model.clone()),
         embedding_model: config.and_then(|value| value.embedding_model.clone()),
         embedding_dimensions: config.and_then(|value| value.embedding_dimensions),

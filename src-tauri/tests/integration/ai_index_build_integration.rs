@@ -1,4 +1,5 @@
 use latentmail_lib::ai::index::{IndexContext, PauseUpdate, RetryEmbeddingRequest};
+use latentmail_lib::ai::{AiEndpoint, EndpointTarget};
 use latentmail_lib::ai::{BaseUrlUpdate, EmbeddingModelUpdate, EnabledUpdate};
 use latentmail_lib::storage::EmbeddingModelSpec;
 use latentmail_lib::sync::SyncEngineDeps;
@@ -426,7 +427,7 @@ async fn rebuild_recreates_only_its_account_and_restarts_the_embedding_chain() {
     let directory = tempfile::tempdir().unwrap();
     let storage = Storage::open(directory.path().join("mail.db")).unwrap();
     seed_rebuild_storage(&storage, &format!("{}/v1/", server.uri()));
-    credentials::save("rebuild", "test-key").unwrap();
+    credentials::save(AiEndpoint::Shared, "rebuild", "test-key").unwrap();
     let app = tauri::test::mock_builder()
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
@@ -463,7 +464,7 @@ async fn rebuild_recreates_only_its_account_and_restarts_the_embedding_chain() {
             .indexed_messages,
         1
     );
-    credentials::clear("rebuild").unwrap();
+    credentials::clear(AiEndpoint::Shared, "rebuild").unwrap();
 }
 
 #[tokio::test]
@@ -654,7 +655,10 @@ async fn configure_failing_service(
         .set_base_url(
             app.handle(),
             BaseUrlUpdate {
-                account_id: "failing".into(),
+                target: EndpointTarget {
+                    account_id: "failing".into(),
+                    endpoint: AiEndpoint::Shared,
+                },
                 base_url: base_url,
             },
         )
@@ -692,7 +696,7 @@ async fn a_persistently_failing_provider_interrupts_the_index_and_records_the_er
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
     configure_failing_service(&app, &service, format!("{}/v1", server.uri())).await;
-    credentials::save("failing", "key").unwrap();
+    credentials::save(AiEndpoint::Shared, "failing", "key").unwrap();
     let (sync, queue) = make_sync(&storage);
     enqueue(
         IndexContext {
@@ -709,7 +713,7 @@ async fn a_persistently_failing_provider_interrupts_the_index_and_records_the_er
         .await;
     wait_for_index_state(&service, "failing", IndexState::Interrupted).await;
     assert!(service.index_error("failing").unwrap().is_some());
-    credentials::clear("failing").unwrap();
+    credentials::clear(AiEndpoint::Shared, "failing").unwrap();
 }
 
 fn service_with_model_but_no_dimensions() -> (AiService, Storage, tempfile::TempDir) {
@@ -838,7 +842,7 @@ async fn a_message_the_provider_rejects_is_skipped_instead_of_interrupting_the_i
     .unwrap();
     configure_account_embed(&connection, "skip", &format!("{}/v1/", server.uri()));
     drop(connection);
-    credentials::save("skip", "key").unwrap();
+    credentials::save(AiEndpoint::Shared, "skip", "key").unwrap();
     let app = tauri::test::mock_builder()
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
@@ -896,7 +900,7 @@ async fn a_per_message_retry_that_returns_no_vectors_fails_the_whole_build() {
     )
     .unwrap();
     drop(connection);
-    credentials::save("empty", "key").unwrap();
+    credentials::save(AiEndpoint::Shared, "empty", "key").unwrap();
     let app = tauri::test::mock_builder()
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
@@ -913,7 +917,7 @@ async fn a_per_message_retry_that_returns_no_vectors_fails_the_whole_build() {
         EmbeddingRepository::count_indexed(&connection, "empty").unwrap(),
         0
     );
-    credentials::clear("empty").unwrap();
+    credentials::clear(AiEndpoint::Shared, "empty").unwrap();
 }
 
 #[tokio::test]

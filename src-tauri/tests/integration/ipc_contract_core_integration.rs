@@ -301,11 +301,12 @@ fn assert_core_and_ai_reachability(webview: &tauri::WebviewWindow<tauri::test::M
 fn missing_account_ai_calls() -> Vec<(&'static str, serde_json::Value)> {
     let mut calls = vec![
         ("set_ai_enabled", serde_json::json!({ "accountId": "missing", "enabled": true })),
-        ("set_ai_base_url", serde_json::json!({ "accountId": "missing", "baseUrl": "http://127.0.0.1/v1" })),
-        ("set_ai_api_key", serde_json::json!({ "accountId": "missing", "apiKey": "secret" })),
-        ("clear_ai_api_key", serde_json::json!({ "accountId": "missing" })),
-        ("test_ai_connection", serde_json::json!({ "accountId": "missing" })),
-        ("list_ai_models", serde_json::json!({ "accountId": "missing" })),
+        ("set_ai_base_url", serde_json::json!({ "accountId": "missing", "endpoint": "shared", "baseUrl": "http://127.0.0.1/v1" })),
+        ("set_ai_api_key", serde_json::json!({ "accountId": "missing", "endpoint": "shared", "apiKey": "secret" })),
+        ("clear_ai_api_key", serde_json::json!({ "accountId": "missing", "endpoint": "embedding" })),
+        ("clear_ai_embedding_endpoint", serde_json::json!({ "accountId": "missing" })),
+        ("test_ai_connection", serde_json::json!({ "accountId": "missing", "endpoint": "embedding" })),
+        ("list_ai_models", serde_json::json!({ "accountId": "missing", "endpoint": "embedding" })),
         ("select_ai_chat_model", serde_json::json!({ "accountId": "missing", "model": "chat" })),
         ("select_ai_embedding_model", serde_json::json!({ "accountId": "missing", "model": "embedding" })),
         ("set_ai_thinking", serde_json::json!({ "accountId": "missing", "enabled": true })),
@@ -640,11 +641,27 @@ fn configure_ai_through_ipc(
         ),
         (
             "set_ai_base_url",
-            serde_json::json!({ "accountId": "ai-ipc", "baseUrl": base_url }),
+            serde_json::json!({ "accountId": "ai-ipc", "endpoint": "shared", "baseUrl": base_url }),
         ),
         (
             "set_ai_api_key",
-            serde_json::json!({ "accountId": "ai-ipc", "apiKey": "test-key" }),
+            serde_json::json!({ "accountId": "ai-ipc", "endpoint": "shared", "apiKey": "test-key" }),
+        ),
+        (
+            "set_ai_base_url",
+            serde_json::json!({ "accountId": "ai-ipc", "endpoint": "embedding", "baseUrl": base_url }),
+        ),
+        (
+            "set_ai_api_key",
+            serde_json::json!({ "accountId": "ai-ipc", "endpoint": "embedding", "apiKey": "embedding-key" }),
+        ),
+        (
+            "test_ai_connection",
+            serde_json::json!({ "accountId": "ai-ipc", "endpoint": "embedding" }),
+        ),
+        (
+            "list_ai_models",
+            serde_json::json!({ "accountId": "ai-ipc", "endpoint": "shared" }),
         ),
         (
             "select_ai_chat_model",
@@ -672,7 +689,7 @@ fn run_ai_index_commands_through_ipc(webview: &tauri::WebviewWindow<tauri::test:
         "start_ai_index",
         "cancel_ai_index",
         "rebuild_ai_index",
-        "clear_ai_api_key",
+        "clear_ai_embedding_endpoint",
     ] {
         assert!(
             invoke(
@@ -684,6 +701,12 @@ fn run_ai_index_commands_through_ipc(webview: &tauri::WebviewWindow<tauri::test:
             "{command}"
         );
     }
+    assert!(invoke(
+        webview,
+        "clear_ai_api_key",
+        serde_json::json!({ "accountId": "ai-ipc", "endpoint": "shared" })
+    )
+    .is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -710,7 +733,7 @@ async fn ai_commands_complete_their_success_paths_through_real_ipc_dispatch() {
     let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
-    credentials::clear("ai-ipc").unwrap();
+    credentials::clear_all("ai-ipc").unwrap();
 
     configure_ai_through_ipc(&webview, format!("{}/v1", server.uri()));
     queue.wait_for_account_lane("ai-ipc", Lane::Embedding).await;

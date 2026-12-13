@@ -158,7 +158,7 @@ function AssistantNoticeBanner({
 function useAssistantPanelContext(accountId: string) {
   const configs = useAiConfigsQuery();
   const statuses = useAiIndexStatusesQuery();
-  const connection = useAiConnectionQuery(accountId);
+  const connection = useAiConnectionQuery(accountId, 'shared');
   const activeThreadId = useSelectionStore((selection) => selection.activeThreadId);
   const conversation = useConversationQuery(accountId, activeThreadId);
   const config = configs.data?.find((entry) => entry.accountId === accountId);

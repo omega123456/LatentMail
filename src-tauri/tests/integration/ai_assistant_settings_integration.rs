@@ -1,3 +1,4 @@
+use latentmail_lib::ai::{AiEndpoint, EndpointTarget};
 use std::sync::{Arc, Mutex};
 
 use latentmail_lib::{
@@ -272,7 +273,10 @@ async fn configure_minimal_chat_settings(harness: &SettingsHarness) {
         .set_base_url(
             app.handle(),
             BaseUrlUpdate {
-                account_id: "account".into(),
+                target: EndpointTarget {
+                    account_id: "account".into(),
+                    endpoint: AiEndpoint::Shared,
+                },
                 base_url: "http://127.0.0.1:8080/v1".into(),
             },
         )

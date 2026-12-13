@@ -7,8 +7,8 @@ use super::{
     harness::{self, session::SessionBeginRequest},
     index::{self, IndexContext, PauseUpdate},
     provider::ProviderModel,
-    AiConfigDto, ApiKeyUpdate, BaseUrlUpdate, ChatModelUpdate, ContextWindowUpdate, EnabledUpdate,
-    SelectEmbeddingRequest, ThinkingUpdate,
+    AiConfigDto, AiEndpoint, ApiKeyUpdate, BaseUrlUpdate, ChatModelUpdate, ContextWindowUpdate,
+    EnabledUpdate, EndpointTarget, SelectEmbeddingRequest, ThinkingUpdate,
 };
 
 #[derive(Deserialize)]
@@ -20,15 +20,33 @@ pub struct SetAiEnabledPayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SetAiBaseUrlPayload {
+pub struct AiEndpointPayload {
     pub account_id: String,
+    pub endpoint: AiEndpoint,
+}
+
+impl AiEndpointPayload {
+    fn into_target(self) -> EndpointTarget {
+        EndpointTarget {
+            account_id: self.account_id,
+            endpoint: self.endpoint,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAiBaseUrlPayload {
+    #[serde(flatten)]
+    pub target: AiEndpointPayload,
     pub base_url: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetAiApiKeyPayload {
-    pub account_id: String,
+    #[serde(flatten)]
+    pub target: AiEndpointPayload,
     pub api_key: String,
 }
 
@@ -113,7 +131,7 @@ pub async fn set_ai_base_url<R: Runtime>(
         .set_base_url(
             services.app(),
             BaseUrlUpdate {
-                account_id: payload.account_id,
+                target: payload.target.into_target(),
                 base_url: payload.base_url,
             },
         )
@@ -130,7 +148,7 @@ pub async fn set_ai_api_key<R: Runtime>(
         .set_api_key(
             services.app(),
             ApiKeyUpdate {
-                account_id: payload.account_id,
+                target: payload.target.into_target(),
                 api_key: payload.api_key,
             },
         )
@@ -140,28 +158,39 @@ pub async fn set_ai_api_key<R: Runtime>(
 #[tauri::command]
 pub async fn clear_ai_api_key<R: Runtime>(
     services: AppServices<'_, R>,
+    CommandPayload(payload): CommandPayload<AiEndpointPayload>,
+) -> Result<(), String> {
+    services
+        .ai()?
+        .clear_api_key(services.app(), payload.into_target())
+        .await
+}
+
+#[tauri::command]
+pub async fn clear_ai_embedding_endpoint<R: Runtime>(
+    services: AppServices<'_, R>,
     account_id: String,
 ) -> Result<(), String> {
     services
         .ai()?
-        .clear_api_key(services.app(), &account_id)
+        .clear_embedding_endpoint(services.app(), &account_id)
         .await
 }
 
 #[tauri::command]
 pub async fn test_ai_connection<R: Runtime>(
     services: AppServices<'_, R>,
-    account_id: String,
+    CommandPayload(payload): CommandPayload<AiEndpointPayload>,
 ) -> Result<usize, String> {
-    services.ai()?.test_connection(&account_id).await
+    services.ai()?.test_connection(&payload.into_target()).await
 }
 
 #[tauri::command]
 pub async fn list_ai_models<R: Runtime>(
     services: AppServices<'_, R>,
-    account_id: String,
+    CommandPayload(payload): CommandPayload<AiEndpointPayload>,
 ) -> Result<Vec<ProviderModel>, String> {
-    services.ai()?.list_models(&account_id).await
+    services.ai()?.list_models(&payload.into_target()).await
 }
 
 #[tauri::command]

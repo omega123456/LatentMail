@@ -135,9 +135,7 @@ function ToolRowTail({ part }: { part: AssistantToolCallPart }) {
     part.durationMillis !== null && (part.status === 'done' || part.status === 'failed');
   return (
     <>
-      {countLabel !== null && (
-        <span className={rowMetaLabelClass}>{countLabel}</span>
-      )}
+      {countLabel !== null && <span className={rowMetaLabelClass}>{countLabel}</span>}
       <ToolStatusGlyph status={part.status} />
       {showDuration && (
         <span className="hidden shrink-0 font-mono text-label-sm tabular-nums text-on-surface-variant @2xs:inline dark:text-dark-on-surface-variant">

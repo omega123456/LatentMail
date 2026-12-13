@@ -5,9 +5,11 @@ import { invoke } from '@/lib/ipc/commands';
 import { SettingSwitch } from './GeneralSection';
 import { AiAssistantSection } from './AiAssistantSection';
 import { AiConnectionSection } from './AiConnectionSection';
+import { AiEmbeddingEndpointSection } from './AiEmbeddingEndpointSection';
 import { AiModelsSection } from './AiModelsSection';
 import { AiIndexSection } from './AiIndexSection';
 import { ICON_SIZE } from '@/components/shared/icon-size';
+import { embeddingModelsEndpoint } from '@/lib/ai/endpoint';
 
 type AccountAiState = 'off' | 'setup' | 'ready';
 
@@ -46,9 +48,17 @@ function ExpandedAccountBody({
         hasApiKey={config.hasApiKey}
         onChanged={onChanged}
       />
+      <AiEmbeddingEndpointSection
+        accountId={config.accountId}
+        accountEmail={config.email}
+        embeddingBaseUrl={config.embeddingBaseUrl}
+        hasEmbeddingApiKey={config.hasEmbeddingApiKey}
+        onChanged={onChanged}
+      />
       <AiModelsSection
         accountId={config.accountId}
         accountEmail={config.email}
+        embeddingEndpoint={embeddingModelsEndpoint(config.embeddingBaseUrl)}
         chatModel={config.chatModel}
         embeddingModel={config.embeddingModel}
         embeddingDimensions={config.embeddingDimensions}

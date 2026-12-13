@@ -95,6 +95,7 @@ export const ipcFixtures: { [C in keyof IpcCommandMap]: IpcCommandMap[C]['result
   set_ai_base_url: undefined,
   set_ai_api_key: undefined,
   clear_ai_api_key: undefined,
+  clear_ai_embedding_endpoint: undefined,
   test_ai_connection: 0,
   list_ai_models: [],
   select_ai_chat_model: undefined,

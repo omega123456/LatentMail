@@ -99,12 +99,16 @@ it('provides human copy for every provider error kind', () => {
 
 it('qualifies search rows by oldest-first order and page offset only', () => {
   expect(toolInputQualifier('search_messages', { query: 'invoice' })).toBeNull();
-  expect(toolInputQualifier('search_messages', { query: 'invoice', sort: 'newest', offset: 0 })).toBeNull();
+  expect(
+    toolInputQualifier('search_messages', { query: 'invoice', sort: 'newest', offset: 0 }),
+  ).toBeNull();
   expect(toolInputQualifier('search_messages', { sort: 'oldest' })).toBe('oldest first');
   expect(toolInputQualifier('search_messages', { offset: SECOND_PAGE_OFFSET })).toBe('from #11');
-  expect(toolInputQualifier('search_messages', { sort: 'oldest', offset: SECOND_PAGE_OFFSET })).toBe(
-    'oldest first · from #11',
-  );
+  expect(
+    toolInputQualifier('search_messages', { sort: 'oldest', offset: SECOND_PAGE_OFFSET }),
+  ).toBe('oldest first · from #11');
   expect(toolInputQualifier('search_messages', { offset: '10' })).toBeNull();
-  expect(toolInputQualifier('read_message', { sort: 'oldest', offset: SECOND_PAGE_OFFSET })).toBeNull();
+  expect(
+    toolInputQualifier('read_message', { sort: 'oldest', offset: SECOND_PAGE_OFFSET }),
+  ).toBeNull();
 });

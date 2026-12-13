@@ -3,7 +3,7 @@ import { useMutation, useQuery, type QueryKey } from '@tanstack/react-query';
 import { minutesToMilliseconds } from 'date-fns';
 import { invoke } from '@/lib/ipc/commands';
 import { dispatchConvertFileSrc, dispatchInvoke } from '@/lib/ipc/dispatch';
-import type { IpcCommandMap } from '@/lib/types/ipc';
+import type { AiEndpoint, IpcCommandMap } from '@/lib/types/ipc';
 import { clearStateForRemovedAccount } from '@/lib/accounts/reset-account-state';
 import { useLayoutStore } from '@/stores/layout';
 import { queryKeys } from '../keys';
@@ -28,11 +28,10 @@ export function useAiConfigsQuery() {
   });
 }
 
-export function useAiModelsQuery(accountId: string, revision: number, enabled: boolean) {
+export function useAiModelsQuery(accountId: string, endpoint: AiEndpoint, revision: number) {
   return useQuery({
-    queryKey: queryKeys.aiModels(accountId, revision),
-    queryFn: () => invoke('list_ai_models', { accountId }),
-    enabled: enabled,
+    queryKey: queryKeys.aiModels(accountId, endpoint, revision),
+    queryFn: () => invoke('list_ai_models', { accountId, endpoint }),
     staleTime: 0,
     retry: false,
   });
@@ -51,11 +50,11 @@ export function useWindowVisible() {
   );
 }
 
-export function useAiConnectionQuery(accountId: string, enabled = true) {
+export function useAiConnectionQuery(accountId: string, endpoint: AiEndpoint, enabled = true) {
   const visible = useWindowVisible();
   return useQuery({
-    queryKey: queryKeys.aiConnection(accountId),
-    queryFn: () => invoke('test_ai_connection', { accountId }),
+    queryKey: queryKeys.aiConnection(accountId, endpoint),
+    queryFn: () => invoke('test_ai_connection', { accountId, endpoint }),
     enabled: enabled && visible,
     refetchInterval: AI_CONNECTION_INTERVAL_MS,
     refetchIntervalInBackground: false,

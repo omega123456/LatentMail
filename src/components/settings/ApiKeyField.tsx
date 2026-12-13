@@ -2,6 +2,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { TextInput } from '@/components/shared/TextInput';
 import { invoke } from '@/lib/ipc/commands';
+import type { AiEndpoint } from '@/lib/types/ipc';
 import { InlineConfirm } from './InlineConfirm';
 import { aiFieldSaveButton, settingsLinkMuted, settingsLinkPrimary } from './styles';
 import { ICON_SIZE } from '@/components/shared/icon-size';
@@ -119,7 +120,14 @@ function EditingApiKeyField({
   );
 }
 
-function useApiKeyEditor(accountId: string, hasKey: boolean, onChanged: () => void) {
+type ApiKeyFieldProps = {
+  accountId: string;
+  endpoint: AiEndpoint;
+  hasKey: boolean;
+  onChanged: () => void;
+};
+
+function useApiKeyEditor({ accountId, endpoint, hasKey, onChanged }: ApiKeyFieldProps) {
   const [editing, setEditing] = useState(!hasKey);
   const [visible, setVisible] = useState(false);
   const [value, setValue] = useState('');
@@ -140,7 +148,7 @@ function useApiKeyEditor(accountId: string, hasKey: boolean, onChanged: () => vo
 
   const save = async () => {
     try {
-      await invoke('set_ai_api_key', { accountId: accountId, apiKey: value });
+      await invoke('set_ai_api_key', { accountId: accountId, endpoint: endpoint, apiKey: value });
       resetDraft();
       onChanged();
     } catch (reason) {
@@ -150,7 +158,7 @@ function useApiKeyEditor(accountId: string, hasKey: boolean, onChanged: () => vo
 
   const clear = async () => {
     try {
-      await invoke('clear_ai_api_key', { accountId });
+      await invoke('clear_ai_api_key', { accountId, endpoint });
       setConfirming(false);
       setEditing(true);
       setError(null);
@@ -179,16 +187,9 @@ function useApiKeyEditor(accountId: string, hasKey: boolean, onChanged: () => vo
   };
 }
 
-export function ApiKeyField({
-  accountId,
-  hasKey,
-  onChanged,
-}: {
-  accountId: string;
-  hasKey: boolean;
-  onChanged: () => void;
-}) {
-  const state = useApiKeyEditor(accountId, hasKey, onChanged);
+export function ApiKeyField(props: ApiKeyFieldProps) {
+  const hasKey = props.hasKey;
+  const state = useApiKeyEditor(props);
 
   if (state.confirming) {
     return (

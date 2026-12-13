@@ -3,7 +3,7 @@ use crate::{
         chunker::{self, ChunkMessage},
         credentials,
         provider::{Provider, ProviderError},
-        AiService, IndexState,
+        AiEndpoint, AiService, IndexState,
     },
     storage::{AccountAiConfigRepository, EmbeddingRepository, MessageEmbedding},
 };
@@ -309,7 +309,7 @@ pub async fn request_rebuild<R: Runtime>(
 struct BuildConfig {
     model: String,
     dimensions: i64,
-    base_url: String,
+    provider: Provider,
 }
 
 struct ChunkedBatch {
@@ -336,17 +336,16 @@ async fn load_build_config(
     }
     let model = config
         .embedding_model
+        .clone()
         .ok_or_else(|| "Select an embedding model first".to_owned())?;
     let dimensions = config
         .embedding_dimensions
         .ok_or_else(|| "Embedding dimensions are missing".to_owned())?;
-    let base_url = config
-        .base_url
-        .ok_or_else(|| "Save an API root first".to_owned())?;
+    let provider = AiEndpoint::serving_embeddings(&config).provider(&config)?;
     Ok(Some(BuildConfig {
         model: model,
         dimensions: dimensions,
-        base_url: base_url,
+        provider: provider,
     }))
 }
 
@@ -453,9 +452,8 @@ pub async fn build<R: Runtime>(
     if chunked.groups.is_empty() {
         return Ok(());
     }
-    let provider = Provider::new(&config.base_url, credentials::load(&account_id)?)?;
     let outcome = embed_batch_or_fallback(
-        &provider,
+        &config.provider,
         BatchEmbedRequest {
             model: &config.model,
             account_id: &account_id,
@@ -622,5 +620,5 @@ pub async fn cleanup(service: &AiService, account_id: String) -> Result<(), Stri
         .run(move |connection| EmbeddingRepository::drop(connection, &id))
         .await
         .map_err(|error| error.to_string())?;
-    credentials::clear(&account_id)
+    credentials::clear_all(&account_id)
 }

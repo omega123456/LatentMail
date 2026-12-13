@@ -10,6 +10,7 @@ pub struct AccountAiConfig {
     pub enabled: bool,
     pub index_paused: bool,
     pub base_url: Option<String>,
+    pub embedding_base_url: Option<String>,
     pub chat_model: Option<String>,
     pub embedding_model: Option<String>,
     pub embedding_dimensions: Option<i64>,
@@ -26,12 +27,12 @@ pub struct AccountAiConfigRepository;
 
 impl AccountAiConfigRepository {
     pub fn list(connection: &Connection) -> Result<Vec<AccountAiConfig>> {
-        let mut statement = connection.prepare_cached("SELECT account_id,enabled,index_paused,base_url,chat_model,embedding_model,embedding_dimensions,thinking_enabled,context_window_tokens FROM account_ai_config")?;
+        let mut statement = connection.prepare_cached("SELECT account_id,enabled,index_paused,base_url,embedding_base_url,chat_model,embedding_model,embedding_dimensions,thinking_enabled,context_window_tokens FROM account_ai_config")?;
         statement.query_map([], config)?.collect()
     }
 
     pub fn get(connection: &Connection, account_id: &str) -> Result<Option<AccountAiConfig>> {
-        let mut statement = connection.prepare_cached("SELECT account_id,enabled,index_paused,base_url,chat_model,embedding_model,embedding_dimensions,thinking_enabled,context_window_tokens FROM account_ai_config WHERE account_id=?1")?;
+        let mut statement = connection.prepare_cached("SELECT account_id,enabled,index_paused,base_url,embedding_base_url,chat_model,embedding_model,embedding_dimensions,thinking_enabled,context_window_tokens FROM account_ai_config WHERE account_id=?1")?;
         statement.query_row([account_id], config).optional()
     }
 
@@ -54,6 +55,20 @@ impl AccountAiConfigRepository {
         Self::ensure(connection, account_id)?;
         connection
             .prepare_cached("UPDATE account_ai_config SET base_url=?1 WHERE account_id=?2")?
+            .execute(params![base_url, account_id])?;
+        Ok(())
+    }
+
+    pub fn set_embedding_base_url(
+        connection: &Connection,
+        account_id: &str,
+        base_url: Option<&str>,
+    ) -> Result<()> {
+        Self::ensure(connection, account_id)?;
+        connection
+            .prepare_cached(
+                "UPDATE account_ai_config SET embedding_base_url=?1 WHERE account_id=?2",
+            )?
             .execute(params![base_url, account_id])?;
         Ok(())
     }
@@ -121,10 +136,11 @@ fn config(row: &rusqlite::Row<'_>) -> Result<AccountAiConfig> {
         enabled: row.get(1)?,
         index_paused: row.get(2)?,
         base_url: row.get(3)?,
-        chat_model: row.get(4)?,
-        embedding_model: row.get(5)?,
-        embedding_dimensions: row.get(6)?,
-        thinking_enabled: row.get(7)?,
-        context_window_tokens: row.get(8)?,
+        embedding_base_url: row.get(4)?,
+        chat_model: row.get(5)?,
+        embedding_model: row.get(6)?,
+        embedding_dimensions: row.get(7)?,
+        thinking_enabled: row.get(8)?,
+        context_window_tokens: row.get(9)?,
     })
 }

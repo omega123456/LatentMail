@@ -127,6 +127,7 @@ macro_rules! app_invoke_handler {
             crate::ai::commands::set_ai_base_url,
             crate::ai::commands::set_ai_api_key,
             crate::ai::commands::clear_ai_api_key,
+            crate::ai::commands::clear_ai_embedding_endpoint,
             crate::ai::commands::test_ai_connection,
             crate::ai::commands::list_ai_models,
             crate::ai::commands::select_ai_chat_model,

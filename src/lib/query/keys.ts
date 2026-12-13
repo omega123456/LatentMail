@@ -1,11 +1,13 @@
-import type { ConversationEntryScope, SearchScope } from '@/lib/types/ipc';
+import type { AiEndpoint, ConversationEntryScope, SearchScope } from '@/lib/types/ipc';
 
 export const queryKeys = {
   accounts: ['accounts'] as const,
   aiConfigs: ['aiConfigs'] as const,
   aiIndexStatuses: ['aiIndexStatuses'] as const,
-  aiConnection: (accountId: string) => ['aiConnection', accountId] as const,
-  aiModels: (accountId: string, revision: number) => ['aiModels', accountId, revision] as const,
+  aiConnection: (accountId: string, endpoint: AiEndpoint) =>
+    ['aiConnection', accountId, endpoint] as const,
+  aiModels: (accountId: string, endpoint: AiEndpoint, revision: number) =>
+    ['aiModels', accountId, endpoint, revision] as const,
   labels: (accountId: string) => ['labels', accountId] as const,
   contacts: (accountId: string, query: string) => ['contacts', accountId, query] as const,
   threads: (accountId: string, mailboxId: string) => ['threads', accountId, mailboxId] as const,

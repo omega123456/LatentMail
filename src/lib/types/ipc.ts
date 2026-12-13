@@ -1,4 +1,11 @@
-import type { Account, AiChatEvent, AiConfig, AiIndexStatus, AiModel } from './ipc/account-ai';
+import type {
+  Account,
+  AiChatEvent,
+  AiConfig,
+  AiEndpoint,
+  AiIndexStatus,
+  AiModel,
+} from './ipc/account-ai';
 import type {
   CachedAttachmentDto,
   ComposeDraftRequest,
@@ -72,11 +79,18 @@ export interface IpcCommandMap {
   remove_account: { args: { accountId: string }; result: void };
   read_ai_configs: { args: Record<string, never>; result: AiConfig[] };
   set_ai_enabled: { args: { accountId: string; enabled: boolean }; result: void };
-  set_ai_base_url: { args: { accountId: string; baseUrl: string }; result: void };
-  set_ai_api_key: { args: { accountId: string; apiKey: string }; result: void };
-  clear_ai_api_key: { args: { accountId: string }; result: void };
-  test_ai_connection: { args: { accountId: string }; result: number };
-  list_ai_models: { args: { accountId: string }; result: AiModel[] };
+  set_ai_base_url: {
+    args: { accountId: string; endpoint: AiEndpoint; baseUrl: string };
+    result: void;
+  };
+  set_ai_api_key: {
+    args: { accountId: string; endpoint: AiEndpoint; apiKey: string };
+    result: void;
+  };
+  clear_ai_api_key: { args: { accountId: string; endpoint: AiEndpoint }; result: void };
+  clear_ai_embedding_endpoint: { args: { accountId: string }; result: void };
+  test_ai_connection: { args: { accountId: string; endpoint: AiEndpoint }; result: number };
+  list_ai_models: { args: { accountId: string; endpoint: AiEndpoint }; result: AiModel[] };
   select_ai_chat_model: { args: { accountId: string; model: string | null }; result: void };
   select_ai_embedding_model: { args: { accountId: string; model: string }; result: void };
   set_ai_thinking: { args: { accountId: string; enabled: boolean }; result: void };

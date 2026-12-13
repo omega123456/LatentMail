@@ -1,3 +1,4 @@
+use latentmail_lib::ai::AiEndpoint;
 use latentmail_lib::{
     ai::{credentials, provider::ProviderError, AiConfigDto},
     storage::Storage,
@@ -5,21 +6,24 @@ use latentmail_lib::{
 
 #[test]
 fn account_keys_are_isolated_and_write_only_storage_replaces_and_clears() {
-    credentials::clear("account-a").unwrap();
-    credentials::clear("account-b").unwrap();
-    credentials::save("account-a", "first").unwrap();
-    credentials::save("account-b", "second").unwrap();
-    credentials::save("account-a", "replacement").unwrap();
+    credentials::clear(AiEndpoint::Shared, "account-a").unwrap();
+    credentials::clear(AiEndpoint::Shared, "account-b").unwrap();
+    credentials::save(AiEndpoint::Shared, "account-a", "first").unwrap();
+    credentials::save(AiEndpoint::Shared, "account-b", "second").unwrap();
+    credentials::save(AiEndpoint::Shared, "account-a", "replacement").unwrap();
     assert_eq!(
-        credentials::load("account-a").unwrap(),
+        credentials::load(AiEndpoint::Shared, "account-a").unwrap(),
         Some("replacement".into())
     );
     assert_eq!(
-        credentials::load("account-b").unwrap(),
+        credentials::load(AiEndpoint::Shared, "account-b").unwrap(),
         Some("second".into())
     );
-    credentials::clear("account-a").unwrap();
-    assert_eq!(credentials::load("account-a").unwrap(), None);
+    credentials::clear(AiEndpoint::Shared, "account-a").unwrap();
+    assert_eq!(
+        credentials::load(AiEndpoint::Shared, "account-a").unwrap(),
+        None
+    );
 }
 
 fn assert_errors_omit_secret(secret: &str) {
@@ -40,16 +44,20 @@ fn assert_errors_omit_secret(secret: &str) {
 #[test]
 fn keys_are_absent_from_database_payloads_and_provider_errors() {
     let key = "real-ai-api-key";
-    credentials::clear("credential-account").unwrap();
-    credentials::clear("other-account").unwrap();
-    credentials::save("credential-account", key).unwrap();
-    credentials::save("other-account", "other-ai-api-key").unwrap();
+    credentials::clear(AiEndpoint::Shared, "credential-account").unwrap();
+    credentials::clear(AiEndpoint::Shared, "other-account").unwrap();
+    credentials::save(AiEndpoint::Shared, "credential-account", key).unwrap();
+    credentials::save(AiEndpoint::Shared, "other-account", "other-ai-api-key").unwrap();
     assert_eq!(
-        credentials::load("credential-account").unwrap().as_deref(),
+        credentials::load(AiEndpoint::Shared, "credential-account")
+            .unwrap()
+            .as_deref(),
         Some(key)
     );
     assert_eq!(
-        credentials::load("other-account").unwrap().as_deref(),
+        credentials::load(AiEndpoint::Shared, "other-account")
+            .unwrap()
+            .as_deref(),
         Some("other-ai-api-key")
     );
     let directory = tempfile::tempdir().unwrap();
@@ -70,10 +78,12 @@ fn keys_are_absent_from_database_payloads_and_provider_errors() {
         display_name: "Mail".into(),
         enabled: true,
         base_url: Some("http://127.0.0.1/v1/".into()),
+        embedding_base_url: None,
         chat_model: None,
         embedding_model: None,
         embedding_dimensions: None,
         has_api_key: true,
+        has_embedding_api_key: false,
         index_paused: false,
         thinking_enabled: false,
         context_window_tokens: 32_768,
@@ -87,6 +97,6 @@ fn keys_are_absent_from_database_payloads_and_provider_errors() {
         .unwrap()
         .windows(key.len())
         .any(|bytes| bytes == key.as_bytes()));
-    credentials::clear("credential-account").unwrap();
-    credentials::clear("other-account").unwrap();
+    credentials::clear(AiEndpoint::Shared, "credential-account").unwrap();
+    credentials::clear(AiEndpoint::Shared, "other-account").unwrap();
 }

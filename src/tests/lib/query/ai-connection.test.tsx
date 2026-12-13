@@ -28,15 +28,19 @@ function setVisibility(state: DocumentVisibilityState) {
   });
 }
 
-it('keys the poll per account and polls every five minutes', () => {
-  expect(queryKeys.aiConnection('account-1')).toEqual(['aiConnection', 'account-1']);
+it('keys the poll per account and endpoint and polls every five minutes', () => {
+  expect(queryKeys.aiConnection('account-1', 'embedding')).toEqual([
+    'aiConnection',
+    'account-1',
+    'embedding',
+  ]);
   expect(AI_CONNECTION_INTERVAL_MS).toBe(minutesToMilliseconds(FIVE_MINUTES));
 });
 
 it('reports the model count once the provider answers', async () => {
   ipc.override('test_ai_connection', AVAILABLE_MODEL_COUNT);
   const client = new QueryClient();
-  const { result } = renderHook(() => useAiConnectionQuery('account-1'), {
+  const { result } = renderHook(() => useAiConnectionQuery('account-1', 'shared'), {
     wrapper: wrapper(client),
   });
   await waitFor(() => expect(result.current.data).toBe(AVAILABLE_MODEL_COUNT));
@@ -50,7 +54,7 @@ it('does not retry a failed poll', async () => {
   });
   ipc.override('test_ai_connection', probe);
   const client = new QueryClient();
-  const { result } = renderHook(() => useAiConnectionQuery('account-1'), {
+  const { result } = renderHook(() => useAiConnectionQuery('account-1', 'shared'), {
     wrapper: wrapper(client),
   });
   await waitFor(() => expect(result.current.isError).toBe(true));
@@ -66,7 +70,7 @@ it('stops while the window is hidden and resumes when it is visible again', asyn
   ipc.override('test_ai_connection', probe);
   setVisibility('hidden');
   const client = new QueryClient();
-  const { result } = renderHook(() => useAiConnectionQuery('account-1'), {
+  const { result } = renderHook(() => useAiConnectionQuery('account-1', 'shared'), {
     wrapper: wrapper(client),
   });
   expect(result.current.fetchStatus).toBe('idle');
@@ -80,7 +84,9 @@ it('stays disabled for a caller that has not enabled it', () => {
   const probe = vi.fn(() => AVAILABLE_MODEL_COUNT);
   ipc.override('test_ai_connection', probe);
   const client = new QueryClient();
-  renderHook(() => useAiConnectionQuery('account-1', false), { wrapper: wrapper(client) });
+  renderHook(() => useAiConnectionQuery('account-1', 'shared', false), {
+    wrapper: wrapper(client),
+  });
   expect(probe).not.toHaveBeenCalled();
   client.clear();
 });

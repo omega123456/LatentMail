@@ -24,6 +24,7 @@
     "allow-set-ai-base-url",
     "allow-set-ai-api-key",
     "allow-clear-ai-api-key",
+    "allow-clear-ai-embedding-endpoint",
     "allow-test-ai-connection",
     "allow-list-ai-models",
     "allow-select-ai-chat-model",

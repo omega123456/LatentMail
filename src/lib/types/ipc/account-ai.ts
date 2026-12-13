@@ -6,16 +6,20 @@ export interface Account {
   needsReauthentication: boolean;
 }
 
+export type AiEndpoint = 'shared' | 'embedding';
+
 export interface AiConfig {
   accountId: string;
   email: string;
   displayName: string;
   enabled: boolean;
   baseUrl: string | null;
+  embeddingBaseUrl: string | null;
   chatModel: string | null;
   embeddingModel: string | null;
   embeddingDimensions: number | null;
   hasApiKey: boolean;
+  hasEmbeddingApiKey: boolean;
   indexPaused: boolean;
   thinkingEnabled: boolean;
   contextWindowTokens: number;

@@ -2,6 +2,7 @@ use latentmail_lib::ai::commands::{
     SelectAiChatModelPayload, SelectAiEmbeddingModelPayload, SetAiBaseUrlPayload,
     SetAiContextWindowPayload, SetAiEnabledPayload, SetAiThinkingPayload,
 };
+use latentmail_lib::ai::{commands::AiEndpointPayload, AiEndpoint};
 use latentmail_lib::ipc::{AppServices, CommandPayload};
 use latentmail_lib::sync::SyncEngineDeps;
 use latentmail_lib::{
@@ -73,15 +74,27 @@ async fn provider_commands_require_a_saved_api_root() {
     .unwrap();
 
     assert_eq!(
-        commands::test_ai_connection(AppServices::new(app.handle()), "account".into())
-            .await
-            .unwrap_err(),
+        commands::test_ai_connection(
+            AppServices::new(app.handle()),
+            CommandPayload(AiEndpointPayload {
+                account_id: "account".into(),
+                endpoint: AiEndpoint::Shared
+            })
+        )
+        .await
+        .unwrap_err(),
         "Save an API root first"
     );
     assert_eq!(
-        commands::list_ai_models(AppServices::new(app.handle()), "account".into())
-            .await
-            .unwrap_err(),
+        commands::list_ai_models(
+            AppServices::new(app.handle()),
+            CommandPayload(AiEndpointPayload {
+                account_id: "account".into(),
+                endpoint: AiEndpoint::Shared
+            })
+        )
+        .await
+        .unwrap_err(),
         "Save an API root first"
     );
     assert_eq!(
@@ -111,23 +124,34 @@ async fn provider_commands_surface_a_failing_model_catalogue() {
     commands::set_ai_base_url(
         AppServices::new(app.handle()),
         CommandPayload(SetAiBaseUrlPayload {
-            account_id: "account".into(),
+            target: AiEndpointPayload {
+                account_id: "account".into(),
+                endpoint: AiEndpoint::Shared,
+            },
             base_url: format!("{}/v1", server.uri()),
         }),
     )
     .await
     .unwrap();
 
-    assert!(
-        commands::test_ai_connection(AppServices::new(app.handle()), "account".into())
-            .await
-            .is_err()
-    );
-    assert!(
-        commands::list_ai_models(AppServices::new(app.handle()), "account".into())
-            .await
-            .is_err()
-    );
+    assert!(commands::test_ai_connection(
+        AppServices::new(app.handle()),
+        CommandPayload(AiEndpointPayload {
+            account_id: "account".into(),
+            endpoint: AiEndpoint::Shared
+        })
+    )
+    .await
+    .is_err());
+    assert!(commands::list_ai_models(
+        AppServices::new(app.handle()),
+        CommandPayload(AiEndpointPayload {
+            account_id: "account".into(),
+            endpoint: AiEndpoint::Shared
+        })
+    )
+    .await
+    .is_err());
 }
 
 #[tokio::test]
@@ -143,7 +167,10 @@ async fn selecting_an_embedding_model_surfaces_a_failing_provider() {
     commands::set_ai_base_url(
         AppServices::new(app.handle()),
         CommandPayload(SetAiBaseUrlPayload {
-            account_id: "account".into(),
+            target: AiEndpointPayload {
+                account_id: "account".into(),
+                endpoint: AiEndpoint::Shared,
+            },
             base_url: format!("{}/v1", server.uri()),
         }),
     )
@@ -174,7 +201,10 @@ async fn selecting_an_embedding_model_rejects_a_missing_vector_from_the_provider
     commands::set_ai_base_url(
         AppServices::new(app.handle()),
         CommandPayload(SetAiBaseUrlPayload {
-            account_id: "account".into(),
+            target: AiEndpointPayload {
+                account_id: "account".into(),
+                endpoint: AiEndpoint::Shared,
+            },
             base_url: format!("{}/v1", server.uri()),
         }),
     )
@@ -239,7 +269,10 @@ async fn ai_commands_surface_an_unreadable_database_instead_of_panicking() {
     assert!(commands::set_ai_base_url(
         AppServices::new(app.handle()),
         CommandPayload(SetAiBaseUrlPayload {
-            account_id: "account".into(),
+            target: AiEndpointPayload {
+                account_id: "account".into(),
+                endpoint: AiEndpoint::Shared,
+            },
             base_url: "http://127.0.0.1:1/v1".into()
         })
     )

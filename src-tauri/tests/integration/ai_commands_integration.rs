@@ -3,6 +3,7 @@ use latentmail_lib::ai::commands::{
     SetAiBaseUrlPayload, SetAiEnabledPayload,
 };
 use latentmail_lib::ai::index::{IndexContext, RetryEmbeddingRequest};
+use latentmail_lib::ai::{commands::AiEndpointPayload, AiEndpoint, EndpointTarget};
 use latentmail_lib::ai::{BaseUrlUpdate, ChatModelUpdate, EmbeddingModelUpdate, EnabledUpdate};
 use latentmail_lib::ipc::{AppServices, CommandPayload};
 use latentmail_lib::storage::{EmbeddingModelSpec, NearestQuery};
@@ -47,6 +48,13 @@ struct TestHarness {
     app: tauri::App<tauri::test::MockRuntime>,
     service: AiService,
     sync: std::sync::Arc<SyncEngine>,
+}
+
+fn shared_endpoint_payload() -> CommandPayload<AiEndpointPayload> {
+    CommandPayload(AiEndpointPayload {
+        account_id: "account".into(),
+        endpoint: AiEndpoint::Shared,
+    })
 }
 
 fn build_harness() -> TestHarness {
@@ -111,7 +119,10 @@ async fn configure_provider_via_commands(
     commands::set_ai_base_url(
         AppServices::new(app.handle()),
         CommandPayload(SetAiBaseUrlPayload {
-            account_id: "account".into(),
+            target: AiEndpointPayload {
+                account_id: "account".into(),
+                endpoint: AiEndpoint::Shared,
+            },
             base_url: base_url,
         }),
     )
@@ -121,7 +132,10 @@ async fn configure_provider_via_commands(
         commands::set_ai_api_key(
             AppServices::new(app.handle()),
             CommandPayload(SetAiApiKeyPayload {
-                account_id: "account".into(),
+                target: AiEndpointPayload {
+                    account_id: "account".into(),
+                    endpoint: AiEndpoint::Shared,
+                },
                 api_key: String::new()
             })
         )
@@ -132,7 +146,10 @@ async fn configure_provider_via_commands(
     commands::set_ai_api_key(
         AppServices::new(app.handle()),
         CommandPayload(SetAiApiKeyPayload {
-            account_id: "account".into(),
+            target: AiEndpointPayload {
+                account_id: "account".into(),
+                endpoint: AiEndpoint::Shared,
+            },
             api_key: "secret".into(),
         }),
     )
@@ -159,7 +176,10 @@ async fn configure_service_endpoint(
         .set_base_url(
             app.handle(),
             BaseUrlUpdate {
-                account_id: "account".into(),
+                target: EndpointTarget {
+                    account_id: "account".into(),
+                    endpoint: AiEndpoint::Shared,
+                },
                 base_url: base_url,
             },
         )
@@ -318,7 +338,7 @@ async fn run_index_lifecycle_commands(app: &tauri::App<tauri::test::MockRuntime>
 
 #[tokio::test]
 async fn commands_persist_config_manage_credentials_and_validate_models() {
-    credentials::clear("account").unwrap();
+    credentials::clear(AiEndpoint::Shared, "account").unwrap();
     let server = MockServer::start().await;
     mount_models_and_embeddings_endpoints(&server).await;
     let harness = build_harness();
@@ -333,13 +353,13 @@ async fn commands_persist_config_manage_credentials_and_validate_models() {
     );
     configure_provider_via_commands(app, format!("{}/v1", server.uri())).await;
     assert_eq!(
-        commands::test_ai_connection(AppServices::new(app.handle()), "account".into())
+        commands::test_ai_connection(AppServices::new(app.handle()), shared_endpoint_payload())
             .await
             .unwrap(),
         2
     );
     assert_eq!(
-        commands::list_ai_models(AppServices::new(app.handle()), "account".into())
+        commands::list_ai_models(AppServices::new(app.handle()), shared_endpoint_payload())
             .await
             .unwrap()
             .len(),
@@ -355,10 +375,13 @@ async fn commands_persist_config_manage_credentials_and_validate_models() {
         1
     );
     run_index_lifecycle_commands(app).await;
-    commands::clear_ai_api_key(AppServices::new(app.handle()), "account".into())
+    commands::clear_ai_api_key(AppServices::new(app.handle()), shared_endpoint_payload())
         .await
         .unwrap();
-    assert_eq!(credentials::load("account").unwrap(), None);
+    assert_eq!(
+        credentials::load(AiEndpoint::Shared, "account").unwrap(),
+        None
+    );
 }
 
 #[tokio::test]
@@ -375,7 +398,10 @@ async fn selecting_an_embedding_model_rejects_an_empty_vector_from_the_provider(
     commands::set_ai_base_url(
         AppServices::new(harness.app.handle()),
         CommandPayload(SetAiBaseUrlPayload {
-            account_id: "account".into(),
+            target: AiEndpointPayload {
+                account_id: "account".into(),
+                endpoint: AiEndpoint::Shared,
+            },
             base_url: format!("{}/v1", server.uri()),
         }),
     )
@@ -433,9 +459,12 @@ async fn lifecycle_guards_and_invalid_index_configurations_are_safe() {
         "Save an API root first"
     );
     EmbeddingRepository::create(&harness.storage.connection().unwrap(), "account", 2).unwrap();
-    credentials::save("account", "secret").unwrap();
+    credentials::save(AiEndpoint::Shared, "account", "secret").unwrap();
     cleanup(&service, "account".into()).await.unwrap();
-    assert_eq!(credentials::load("account").unwrap(), None);
+    assert_eq!(
+        credentials::load(AiEndpoint::Shared, "account").unwrap(),
+        None
+    );
     assert_eq!(
         embed_with_retry(
             &Provider::new("http://127.0.0.1:9/v1", None).unwrap(),
@@ -526,7 +555,7 @@ fn initialization_restores_vectors_for_persisted_model_dimensions() {
 #[tokio::test]
 async fn service_configuration_and_lifecycle_state_are_account_scoped() {
     let harness = build_harness();
-    credentials::clear("account").unwrap();
+    credentials::clear(AiEndpoint::Shared, "account").unwrap();
     let config = harness.service.configs().await.unwrap().pop().unwrap();
     assert!(!config.enabled);
     assert!(!config.has_api_key);
@@ -559,7 +588,7 @@ async fn service_configuration_and_lifecycle_state_are_account_scoped() {
         )
         .await
         .unwrap();
-    credentials::save("account", "test-key").unwrap();
+    credentials::save(AiEndpoint::Shared, "account", "test-key").unwrap();
     let config = harness.service.configs().await.unwrap().pop().unwrap();
     assert!(config.enabled);
     assert!(config.has_api_key);
@@ -567,5 +596,5 @@ async fn service_configuration_and_lifecycle_state_are_account_scoped() {
     assert_eq!(config.embedding_model.as_deref(), Some("embed"));
     assert!(harness.service.index_ready("account").await.unwrap());
     assert_service_lifecycle_transitions(&harness.app, &harness.service).await;
-    credentials::clear("account").unwrap();
+    credentials::clear(AiEndpoint::Shared, "account").unwrap();
 }

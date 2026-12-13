@@ -4,7 +4,7 @@ import { invoke } from '@/lib/ipc/commands';
 import { SubsectionHeading } from './GeneralSection';
 import { SettingsSubsection } from './SettingsSection';
 import { ModelCardList } from './ModelCardList';
-import type { AiIndexStatus, AiModel } from '@/lib/types/ipc';
+import type { AiEndpoint, AiIndexStatus, AiModel } from '@/lib/types/ipc';
 import { InlineConfirm } from './InlineConfirm';
 import { settingsQuietButton } from './styles';
 
@@ -19,10 +19,31 @@ function hasExistingIndexData(indexStatus: AiIndexStatus | undefined): boolean {
   return indexStatus.indexedMessages > 0 || indexStatus.indexedPassages > 0;
 }
 
+type ModelScan = ReturnType<typeof useAiModelsQuery>;
+
+function ModelScanStatus({ scan }: { scan: ModelScan }) {
+  if (scan.isLoading) {
+    return (
+      <p className="text-settings-desc text-settings-ink-mute dark:text-dark-settings-ink-mute">
+        Scanning models…
+      </p>
+    );
+  }
+  if (scan.isError) {
+    return (
+      <p role="alert" className="text-settings-desc text-settings-error">
+        Couldn&apos;t scan models.
+      </p>
+    );
+  }
+  return null;
+}
+
 type AiModelsContentProps = {
   accountId: string;
   accountEmail: string;
-  models: AiModel[];
+  chatScan: ModelScan;
+  embeddingScan: ModelScan;
   chatModel: string | null;
   embeddingModel: string | null;
   embeddingDimensions: number | null;
@@ -36,50 +57,65 @@ type AiModelsContentProps = {
   onCancelPending: () => void;
 };
 
-function AiModelsContent(props: AiModelsContentProps) {
-  const running =
-    props.indexStatus?.state === 'preparing' || props.indexStatus?.state === 'building';
+function isBuildRunning(indexStatus: AiIndexStatus | undefined): boolean {
+  return indexStatus?.state === 'preparing' || indexStatus?.state === 'building';
+}
+
+function EmbeddingModelList(props: AiModelsContentProps & { models: AiModel[] }) {
   const pendingModel = props.pendingModel;
+  return (
+    <ModelCardList
+      accountEmail={props.accountEmail}
+      label="Embedding"
+      kind="embedding"
+      models={props.models}
+      selectedId={props.embeddingModel}
+      selectedDimension={props.embeddingDimensions}
+      loadingId={props.loadingModel}
+      confirm={
+        pendingModel && (
+          <InlineConfirm
+            title={`Rebuild AI index for ${props.accountEmail}?`}
+            body={indexRebuildBody(props.indexStatus, isBuildRunning(props.indexStatus))}
+            action="Change model"
+            onCancel={props.onCancelPending}
+            onConfirm={() => props.onConfirmEmbedding(pendingModel)}
+          />
+        )
+      }
+      onChange={props.onRequestEmbedding}
+    />
+  );
+}
+
+function AiModelsContent(props: AiModelsContentProps) {
   return (
     <>
       <div>
         <SubsectionHeading>Chat model</SubsectionHeading>
-        <ModelCardList
-          accountEmail={props.accountEmail}
-          label="Chat"
-          kind="chat"
-          models={props.models}
-          selectedId={props.chatModel}
-          onChange={(model) => {
-            void invoke('select_ai_chat_model', { accountId: props.accountId, model: model }).then(
-              props.onChanged,
-            );
-          }}
-        />
+        <ModelScanStatus scan={props.chatScan} />
+        {props.chatScan.data && (
+          <ModelCardList
+            accountEmail={props.accountEmail}
+            label="Chat"
+            kind="chat"
+            models={props.chatScan.data}
+            selectedId={props.chatModel}
+            onChange={(model) => {
+              void invoke('select_ai_chat_model', {
+                accountId: props.accountId,
+                model: model,
+              }).then(props.onChanged);
+            }}
+          />
+        )}
       </div>
       <div>
         <SubsectionHeading>Embedding model</SubsectionHeading>
-        <ModelCardList
-          accountEmail={props.accountEmail}
-          label="Embedding"
-          kind="embedding"
-          models={props.models}
-          selectedId={props.embeddingModel}
-          selectedDimension={props.embeddingDimensions}
-          loadingId={props.loadingModel}
-          confirm={
-            pendingModel && (
-              <InlineConfirm
-                title={`Rebuild AI index for ${props.accountEmail}?`}
-                body={indexRebuildBody(props.indexStatus, running)}
-                action="Change model"
-                onCancel={props.onCancelPending}
-                onConfirm={() => props.onConfirmEmbedding(pendingModel)}
-              />
-            )
-          }
-          onChange={props.onRequestEmbedding}
-        />
+        <ModelScanStatus scan={props.embeddingScan} />
+        {props.embeddingScan.data && (
+          <EmbeddingModelList {...props} models={props.embeddingScan.data} />
+        )}
         <p className="mt-2.5 text-settings-meta text-settings-ink-mute dark:text-dark-settings-ink-mute">
           Dimensions are read from a live embedding call before saving.
         </p>
@@ -96,6 +132,7 @@ function AiModelsContent(props: AiModelsContentProps) {
 type AiModelsSectionProps = {
   accountId: string;
   accountEmail: string;
+  embeddingEndpoint: AiEndpoint;
   chatModel: string | null;
   embeddingModel: string | null;
   embeddingDimensions: number | null;
@@ -142,7 +179,8 @@ function useEmbeddingSelection(props: AiModelsSectionProps) {
 
 export function AiModelsSection(props: AiModelsSectionProps) {
   const [revision, setRevision] = useState(0);
-  const models = useAiModelsQuery(props.accountId, revision, true);
+  const chatScan = useAiModelsQuery(props.accountId, 'shared', revision);
+  const embeddingScan = useAiModelsQuery(props.accountId, props.embeddingEndpoint, revision);
   const embedding = useEmbeddingSelection(props);
 
   return (
@@ -159,28 +197,17 @@ export function AiModelsSection(props: AiModelsSectionProps) {
         </button>
       }
     >
-      {models.isLoading && (
-        <p className="text-settings-desc text-settings-ink-mute dark:text-dark-settings-ink-mute">
-          Scanning models…
-        </p>
-      )}
-      {models.isError && (
-        <p role="alert" className="text-settings-desc text-settings-error">
-          Couldn&apos;t scan models.
-        </p>
-      )}
-      {models.data && (
-        <AiModelsContent
-          {...props}
-          models={models.data}
-          loadingModel={embedding.loadingModel}
-          pendingModel={embedding.pendingModel}
-          error={embedding.error}
-          onRequestEmbedding={embedding.requestEmbeddingModel}
-          onConfirmEmbedding={(model) => void embedding.selectEmbedding(model)}
-          onCancelPending={() => embedding.setPendingModel(null)}
-        />
-      )}
+      <AiModelsContent
+        {...props}
+        chatScan={chatScan}
+        embeddingScan={embeddingScan}
+        loadingModel={embedding.loadingModel}
+        pendingModel={embedding.pendingModel}
+        error={embedding.error}
+        onRequestEmbedding={embedding.requestEmbeddingModel}
+        onConfirmEmbedding={(model) => void embedding.selectEmbedding(model)}
+        onCancelPending={() => embedding.setPendingModel(null)}
+      />
     </SettingsSubsection>
   );
 }

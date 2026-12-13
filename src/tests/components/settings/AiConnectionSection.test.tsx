@@ -1,6 +1,6 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { AiConnectionSection } from '@/components/settings/AiConnectionSection';
 import { renderWithQueryClient } from '@/tests/render-with-query-client';
 import { ipc } from '@/tests/ipc-mock';
@@ -64,4 +64,20 @@ it('re-runs the shared poll from Test connection', async () => {
   expect(await screen.findByText('1 models available')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Test connection' }));
   await waitFor(() => expect(screen.getByText('2 models available')).toBeInTheDocument());
+});
+
+it('saves the endpoint URL against the shared endpoint', async () => {
+  const user = userEvent.setup();
+  const save = vi.fn();
+  ipc.override('test_ai_connection', AVAILABLE_MODEL_COUNT);
+  ipc.override('set_ai_base_url', (request) => {
+    save(request);
+  });
+  renderSection();
+  await user.type(screen.getByLabelText('Endpoint URL'), 'http://127.0.0.1:1234/v1{Enter}');
+  expect(save).toHaveBeenCalledWith({
+    accountId: 'account',
+    endpoint: 'shared',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+  });
 });
