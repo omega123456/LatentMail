@@ -29,7 +29,7 @@ pub use message_repository::{
 };
 pub use operation::{Operation, OperationRepository, TerminalOutcome};
 pub use search::{
-    MessageSearchPageQuery, MessageSearchRow, MessageSearchSort, SearchCountQuery, SearchPageQuery,
+    MessageSearchPageQuery, MessageSearchRow, MessageSearchSort, SearchCountQuery, SearchMatchSummary, SearchPageQuery,
     SearchRepository,
 };
 pub use setting::{SettingEntry, SettingRepository};

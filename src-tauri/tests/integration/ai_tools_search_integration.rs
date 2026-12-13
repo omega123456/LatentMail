@@ -3,7 +3,6 @@ use std::{
     time::Duration,
 };
 
-use chrono::{TimeZone, Utc};
 use latentmail_lib::{
     ai::{
         harness::references::ReferenceStore,
@@ -15,9 +14,8 @@ use latentmail_lib::{
         AiService,
     },
     storage::{
-        Account, AccountAiConfigRepository, AccountRepository, Attachment, AttachmentRepository,
-        EmbeddingModelSpec, EmbeddingRepository, HtmlPresence, Label, LabelMembershipChange,
-        LabelRepository, Message, MessageEmbedding, MessageKey, MessageRepository, Storage,
+        AccountAiConfigRepository, EmbeddingModelSpec, EmbeddingRepository, MessageEmbedding,
+        Storage,
     },
 };
 use wiremock::{
@@ -25,12 +23,7 @@ use wiremock::{
     Mock, MockServer, ResponseTemplate,
 };
 
-fn day_ts(year: i32, month: u32, day: u32) -> i64 {
-    Utc.with_ymd_and_hms(year, month, day, 10, 0, 0)
-        .single()
-        .unwrap()
-        .timestamp()
-}
+use crate::support::{day_ts, seed_accounts_and_labels, seed_email, SeedEmail};
 
 fn build_context() -> (
     tempfile::TempDir,
@@ -57,123 +50,6 @@ fn build_context() -> (
         cancel: Arc::new(AtomicBool::new(false)),
     };
     (directory, app, context)
-}
-
-fn seed_accounts_and_labels(storage: &Storage) {
-    let connection = storage.connection().unwrap();
-    for (id, email) in [("acc-1", "me@example.com"), ("acc-2", "other@example.com")] {
-        AccountRepository::upsert(
-            &connection,
-            &Account {
-                id: id.into(),
-                email: email.into(),
-                display_name: id.into(),
-                avatar_url: None,
-                history_id: None,
-                needs_reauthentication: false,
-                created_at: day_ts(2026, 1, 1),
-                updated_at: day_ts(2026, 1, 1),
-            },
-        )
-        .unwrap();
-        for (label_id, name) in [
-            ("INBOX", "Inbox"),
-            ("TRASH", "Trash"),
-            ("SPAM", "Spam"),
-            ("DRAFT", "Drafts"),
-            ("UNREAD", "Unread"),
-            ("STARRED", "Starred"),
-            ("L_BILLS", "Bills"),
-            ("L_PROJECTS", "Work Projects"),
-        ] {
-            LabelRepository::upsert(
-                &connection,
-                &Label {
-                    account_id: id.into(),
-                    id: label_id.into(),
-                    name: name.into(),
-                    kind: "user".into(),
-                    color: None,
-                    message_count: 0,
-                },
-            )
-            .unwrap();
-        }
-    }
-}
-
-struct SeedEmail<'a> {
-    account_id: &'a str,
-    id: &'a str,
-    sender: &'a str,
-    recipients: &'a str,
-    subject: &'a str,
-    body: &'a str,
-    sent_at: i64,
-    labels: &'a [&'a str],
-    has_attachment: bool,
-}
-
-fn seed_email(connection: &rusqlite::Connection, email: SeedEmail<'_>) -> i64 {
-    MessageRepository::write_full_state(
-        connection,
-        &Message {
-            account_id: email.account_id.into(),
-            id: email.id.into(),
-            thread_id: format!("thr-{}", email.id),
-            rfc_message_id: None,
-            sender: email.sender.into(),
-            recipients: email.recipients.into(),
-            subject: email.subject.into(),
-            sent_at: email.sent_at,
-            snippet: email.body.into(),
-            html_body: None,
-            plain_body: Some(email.body.into()),
-            has_attachments: email.has_attachment,
-            is_unread: email.labels.contains(&"UNREAD"),
-            is_starred: email.labels.contains(&"STARRED"),
-            history_id: 1,
-            truncated_body: Some(email.body.into()),
-            html_presence: HtmlPresence::Absent,
-        },
-    )
-    .unwrap();
-    let key = MessageKey {
-        account_id: email.account_id,
-        message_id: email.id,
-    };
-    for label_id in email.labels {
-        MessageRepository::set_label_membership(
-            connection,
-            key,
-            LabelMembershipChange {
-                label_id: label_id,
-                present: true,
-            },
-        )
-        .unwrap();
-    }
-    if email.has_attachment {
-        AttachmentRepository::replace_for_message(
-            connection,
-            key,
-            &[Attachment {
-                attachment_id: format!("att-{}", email.id),
-                filename: "bill.pdf".into(),
-                mime_type: "application/pdf".into(),
-                size: 1024,
-                position: 0,
-            }],
-        )
-        .unwrap();
-    }
-    connection
-        .query_row(
-            "SELECT seq FROM messages WHERE account_id=?1 AND id=?2",
-            rusqlite::params![email.account_id, email.id],
-            |row| row.get(0),
-        )
-        .unwrap()
 }
 
 fn seed_search_bills(connection: &rusqlite::Connection) {
@@ -259,7 +135,9 @@ async fn search_messages_handles_empty_query_sorting_and_paging() {
     assert_eq!(page1.display.preview.len(), 3);
     assert_eq!(page1.display.more_count, 9);
     assert_eq!(page1.display.references.newly_assigned.len(), 10);
-    assert!(page1.content.contains("Found 12 matching emails (showing 1-10):"));
+    assert!(page1.content.starts_with(
+        "Found 12 matching emails, sent 2026-01-01 to 2026-01-12 (showing 1-10, newest first):"
+    ));
     assert!(page1.content.contains("Electricity bill #12"));
     assert!(page1.content.contains("Status: unread, starred"));
     assert!(page1.content.contains("Attachments: 1"));
@@ -270,8 +148,15 @@ async fn search_messages_handles_empty_query_sorting_and_paging() {
     let page2 = run_search_query(&tool, &context, r#"{"offset":10}"#).await;
     assert_eq!(page2.display.count, Some(12));
     assert_eq!(page2.display.references.newly_assigned.len(), 2);
-    assert!(page2.content.contains("showing 11-12"));
+    assert!(page2.content.contains("(showing 11-12, newest first):"));
     assert!(page2.content.contains("Electricity bill #01"));
+
+    let past_the_end = run_search_query(&tool, &context, r#"{"offset":20}"#).await;
+    assert_eq!(past_the_end.display.count, Some(12));
+    assert_eq!(
+        past_the_end.content,
+        "Found 12 matching emails, sent 2026-01-01 to 2026-01-12. No results at offset 20."
+    );
 
     let oldest = run_search_query(
         &tool,
@@ -282,10 +167,44 @@ async fn search_messages_handles_empty_query_sorting_and_paging() {
     assert_eq!(oldest.display.count, Some(12));
     assert!(oldest.display.references.newly_assigned.is_empty());
     assert_eq!(oldest.display.references.shown.len(), 10);
+    assert!(oldest.content.starts_with(
+        "Found 12 matching emails, sent 2026-01-01 to 2026-01-12 (showing 1-10, oldest first):"
+    ));
     assert!(
         oldest.content.find("Electricity bill #01").unwrap()
             < oldest.content.find("Electricity bill #02").unwrap()
     );
+}
+
+#[tokio::test]
+async fn search_rows_leave_out_the_preview_line_when_the_snippet_is_empty() {
+    let (_dir, _app, context) = build_context();
+    let registry = ToolRegistry::<tauri::test::MockRuntime>::default_registry();
+    let tool = registry.get(SEARCH_MESSAGES_NAME).unwrap();
+    let connection = context.storage.connection().unwrap();
+    for (id, body) in [("m-blank", "  \n "), ("m-text", "Disk is healthy")] {
+        seed_email(
+            &connection,
+            SeedEmail {
+                account_id: "acc-1",
+                id: id,
+                sender: "nas@example.com",
+                recipients: "me@example.com",
+                subject: "Drive Health Check Report",
+                body: body,
+                sent_at: day_ts(2026, 3, 1),
+                labels: &["INBOX"],
+                has_attachment: false,
+            },
+        );
+    }
+    drop(connection);
+
+    let result = run_search_query(&tool, &context, r#"{"query":"drive"}"#).await;
+    assert_eq!(result.display.count, Some(2));
+    assert!(!result.content.contains("(no preview)"));
+    assert_eq!(result.content.matches("Preview:").count(), 1);
+    assert!(result.content.contains("    Preview: Disk is healthy"));
 }
 
 #[tokio::test]
@@ -307,6 +226,9 @@ async fn search_messages_resolves_labels_lifts_scope_and_reports_unknown_labels(
     .await;
     assert_eq!(by_id.display.count, Some(1));
     assert!(by_id.content.contains("Electricity bill #12"));
+    assert!(by_id
+        .content
+        .starts_with("Found 1 matching emails, sent 2026-01-12 (showing 1-1, newest first):"));
 
     for (query, expected_subject) in [
         ("in:trash", "Deleted electricity bill"),

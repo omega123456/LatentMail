@@ -10,6 +10,7 @@ mod ai_embedding_repository_integration;
 mod ai_harness_compaction_integration;
 mod ai_harness_end_to_end_integration;
 mod ai_harness_events_contract_integration;
+mod ai_harness_hooks_integration;
 mod ai_harness_loop_integration;
 mod ai_harness_session_integration;
 mod ai_index_build_integration;

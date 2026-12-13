@@ -1,9 +1,9 @@
 pub mod budget;
 pub mod compaction;
 pub mod events;
+pub mod hooks;
 pub mod prompt;
 pub mod references;
-mod search_progress;
 pub mod session;
 pub mod transcript;
 
@@ -27,7 +27,8 @@ use crate::{
             ToolDefinition,
         },
         tools::{
-            current_context::CURRENT_CONTEXT_NAME, display_target_safely, execute_safely, parse_safely, search_messages::SEARCH_MESSAGES_NAME, unknown_tool_error,
+            current_context::CURRENT_CONTEXT_NAME, display_target_safely, execute_safely,
+            parse_safely, search_messages::SEARCH_MESSAGES_NAME, unknown_tool_error,
             CanonicalInput, CatalogueDetail, Tool, ToolCatalogue, ToolContext, ToolFailure,
             ToolOutcome, ToolOutcomeStatus, ToolRegistry, LIST_TOOLS_NAME,
         },
@@ -46,7 +47,10 @@ use self::{
         DoneEvent, EventIdentity, ModelPhase,
     },
     prompt::{render_system_prompt, render_tool_reference, SystemPromptInput},
-    search_progress::{BatchResult, NextStep, Observation, SearchProgress},
+    hooks::{
+        AcceptedCall, BatchResult, CandidateCall, HookSet, Observation, PostRoundDecision,
+        PreToolContext, PreToolDecision,
+    },
     session::{
         wait_for_cancel, ConversationCommit, SessionBeginRequest, SessionRegistry, SessionRun,
     },
@@ -254,7 +258,7 @@ struct HarnessRunner<R: Runtime> {
     thinking: ThinkingMode,
     part_counter: AtomicUsize,
     call_ids: HashSet<String>,
-    search_progress: SearchProgress,
+    hooks: HookSet,
     request_visible_text: String,
     base_system_prompt: String,
     budgets: ContextBudgets,
@@ -299,7 +303,7 @@ impl<R: Runtime> HarnessRunner<R> {
             thinking: init.thinking,
             part_counter: AtomicUsize::new(0),
             call_ids: HashSet::new(),
-            search_progress: SearchProgress::default(),
+            hooks: HookSet::standard(),
             request_visible_text: String::new(),
             base_system_prompt: base_system_prompt,
             budgets: budgets,
@@ -353,22 +357,26 @@ impl<R: Runtime> HarnessRunner<R> {
             self.finish_answered(ChatOutcome::Complete, round);
             return RoundStep::Done;
         }
-        let Some(turn) = self.execute_round_tools(round, output).await else {
+        let Some(executed) = self.execute_round_tools(round, output).await else {
             self.finish_stopped(round, None);
             return RoundStep::Done;
         };
-        self.compaction_state.transcript.push_turn(turn);
+        self.compaction_state.transcript.push_turn(executed.turn);
         if round == round_limit {
             self.run_forced_final_round(round + 1, ChatOutcome::RoundLimit).await;
             return RoundStep::Done;
         }
-        match self.search_progress.next_step() {
-            NextStep::Continue => RoundStep::Continue,
-            NextStep::Notice(text) => {
+        self.apply_post_round(round, executed.decision).await
+    }
+
+    async fn apply_post_round(&mut self, round: usize, decision: PostRoundDecision) -> RoundStep {
+        match decision {
+            PostRoundDecision::Continue => RoundStep::Continue,
+            PostRoundDecision::Notice(text) => {
                 self.compaction_state.transcript.push_turn(TranscriptTurn::UserNotice { text });
                 RoundStep::Continue
             }
-            NextStep::Answer => {
+            PostRoundDecision::Answer => {
                 self.run_forced_final_round(round + 1, ChatOutcome::SearchStalled).await;
                 RoundStep::Done
             }
@@ -585,7 +593,7 @@ impl<R: Runtime> HarnessRunner<R> {
         let outcome = self.run_compaction(trigger).await;
         let evidence_replaced = self.compaction_state.transcript.current_evidence_size() < before;
         if evidence_replaced {
-            self.search_progress = SearchProgress::default();
+            self.hooks.on_evidence_replaced();
         }
         match outcome {
             CompactionOutcome::Ready => None,
@@ -712,7 +720,7 @@ impl<R: Runtime> HarnessRunner<R> {
         &mut self,
         round: usize,
         mut output: RoundOutput,
-    ) -> Option<TranscriptTurn> {
+    ) -> Option<ExecutedRound> {
         self.ensure_unique_call_ids(&mut output.tool_calls);
         let prepared = ToolBatchBuilder::new(self, round).prepare_all(output.tool_calls);
         let executed_results = self.run_scheduled_batch(round, prepared.scheduled).await?;
@@ -724,12 +732,16 @@ impl<R: Runtime> HarnessRunner<R> {
             results[completed.slot_index] = Some(completed.result);
         }
         let mut batch: Vec<_> = results.into_iter().flatten().collect();
-        self.search_progress.observe(&mut batch);
+        let decision = self.hooks.after_round(&mut batch);
         let ordered_results = batch.into_iter().map(|result| result.record).collect();
-        Some(TranscriptTurn::ToolRound {
+        let turn = TranscriptTurn::ToolRound {
             interim_text: non_empty_string(output.text),
             calls: prepared.call_records,
             results: ordered_results,
+        };
+        Some(ExecutedRound {
+            turn: turn,
+            decision: decision,
         })
     }
 
@@ -888,11 +900,19 @@ impl<'a, R: Runtime> ToolBatchBuilder<'a, R> {
 
     fn prepare_all(self, calls: Vec<ToolCall>) -> PreparedToolBatch<R> {
         let calls_in_round = calls.len();
-        let prepared_calls: Vec<PreparedCall<R>> = calls
-            .into_iter()
-            .enumerate()
-            .map(|(slot_index, call)| self.prepare_call(slot_index, call))
-            .collect();
+        let now = Utc::now();
+        let mut accepted: Vec<AcceptedCall> = Vec::new();
+        let mut prepared_calls: Vec<PreparedCall<R>> = Vec::with_capacity(calls_in_round);
+        for (position, call) in calls.into_iter().enumerate() {
+            let admission = CallAdmission {
+                position: position,
+                now: now,
+                earlier_in_round: &accepted,
+            };
+            let prepared = self.classify(call, admission);
+            accepted.extend(prepared.accepted_call());
+            prepared_calls.push(prepared);
+        }
         for prepared in &prepared_calls {
             self.emit_started(prepared, calls_in_round);
         }
@@ -900,13 +920,6 @@ impl<'a, R: Runtime> ToolBatchBuilder<'a, R> {
             self.emit_immediate_finish(prepared);
         }
         self.into_batch(prepared_calls)
-    }
-
-    fn prepare_call(&self, slot_index: usize, call: ToolCall) -> PreparedCall<R> {
-        if slot_index >= self.runner.limits.max_calls_per_round {
-            return self.reject_capped(call);
-        }
-        self.classify(call)
     }
 
     fn into_batch(self, prepared_calls: Vec<PreparedCall<R>>) -> PreparedToolBatch<R> {
@@ -936,25 +949,7 @@ impl<'a, R: Runtime> ToolBatchBuilder<'a, R> {
         }
     }
 
-    fn reject_capped(&self, call: ToolCall) -> PreparedCall<R> {
-        let input_json = raw_args_as_object(&call.arguments);
-        let error_content = format!(
-            "Too many tool calls at once. Call at most {} tools per round.",
-            self.runner.limits.max_calls_per_round
-        );
-        immediate_prepared(
-            call,
-            ImmediateFailure {
-                target: None,
-                canonical_key: None,
-                input_json: input_json,
-                error_content: error_content,
-                observation: Observation::Failure,
-            },
-        )
-    }
-
-    fn classify(&self, call: ToolCall) -> PreparedCall<R> {
+    fn classify(&self, call: ToolCall, admission: CallAdmission<'_>) -> PreparedCall<R> {
         let Some(tool) = self.runner.catalogue.get(&call.name) else {
             let outcome = unknown_tool_error(&call.name, &self.runner.catalogue.names());
             return fail_unparsed(call, outcome.content);
@@ -964,8 +959,18 @@ impl<'a, R: Runtime> ToolBatchBuilder<'a, R> {
             Err(problem) => return fail_unparsed(call, problem),
         };
         let target = display_target_safely(tool.as_ref(), &canonical, &self.base_context);
-        if self.is_repeat(&call.name, &canonical.key) {
-            return refuse_repeat(call, canonical, target);
+        let candidate = CandidateCall {
+            tool: &call.name,
+            input: &canonical,
+            position: admission.position,
+        };
+        let decision = self.check_hooks(&candidate, admission);
+        if let PreToolDecision::Deny(reason) = decision {
+            return deny_call(call, DeniedCall {
+                canonical: canonical,
+                target: target,
+                reason: reason,
+            });
         }
         let record = ToolCallRecord {
             call_id: call.id.clone(),
@@ -986,14 +991,19 @@ impl<'a, R: Runtime> ToolBatchBuilder<'a, R> {
         }
     }
 
-    fn is_repeat(&self, tool_name: &str, canonical_key: &str) -> bool {
-        if tool_name == LIST_TOOLS_NAME && self.runner.pinned_catalogue.is_some() {
-            return true;
-        }
-        self.runner
-            .compaction_state
-            .transcript
-            .has_intact_call_in_current_exchange(tool_name, canonical_key)
+    fn check_hooks(
+        &self,
+        candidate: &CandidateCall<'_>,
+        admission: CallAdmission<'_>,
+    ) -> PreToolDecision {
+        let context = PreToolContext {
+            transcript: &self.runner.compaction_state.transcript,
+            catalogue_pinned: self.runner.pinned_catalogue.is_some(),
+            earlier_in_round: admission.earlier_in_round,
+            limits: &self.runner.limits,
+            now: admission.now,
+        };
+        self.runner.hooks.before_call(candidate, &context)
     }
 
     fn emit_started(&self, prepared: &PreparedCall<R>, calls_in_round: usize) {
@@ -1043,25 +1053,34 @@ fn fail_unparsed<R: Runtime>(call: ToolCall, error_content: String) -> PreparedC
     )
 }
 
-fn refuse_repeat<R: Runtime>(
-    call: ToolCall,
+struct CallAdmission<'a> {
+    position: usize,
+    now: DateTime<Utc>,
+    earlier_in_round: &'a [AcceptedCall],
+}
+
+struct DeniedCall {
     canonical: CanonicalInput,
     target: Option<String>,
-) -> PreparedCall<R> {
-    let refusal = format!(
-        "You already called {} with this input. Its result is earlier in the conversation.",
-        call.name
-    );
+    reason: String,
+}
+
+fn deny_call<R: Runtime>(call: ToolCall, denied: DeniedCall) -> PreparedCall<R> {
     immediate_prepared(
         call,
         ImmediateFailure {
-            target: target,
-            canonical_key: Some(canonical.key),
-            input_json: ensure_json_object(canonical.json),
-            error_content: refusal,
-            observation: Observation::Repeat,
+            target: denied.target,
+            canonical_key: Some(denied.canonical.key),
+            input_json: ensure_json_object(denied.canonical.json),
+            error_content: denied.reason,
+            observation: Observation::Denied,
         },
     )
+}
+
+struct ExecutedRound {
+    turn: TranscriptTurn,
+    decision: PostRoundDecision,
 }
 
 struct ImmediateFailure {
@@ -1191,6 +1210,18 @@ struct PreparedCall<R: Runtime> {
     target: Option<String>,
     record: ToolCallRecord,
     action: CallAction<R>,
+}
+
+impl<R: Runtime> PreparedCall<R> {
+    fn accepted_call(&self) -> Option<AcceptedCall> {
+        let CallAction::Run(task) = &self.action else {
+            return None;
+        };
+        Some(AcceptedCall {
+            tool: task.tool_name.clone(),
+            canonical_key: task.input.key.clone(),
+        })
+    }
 }
 
 struct ScheduledTool<R: Runtime> {

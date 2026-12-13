@@ -82,3 +82,41 @@ it('opens a link from the answer in the system browser instead of navigating the
   await user.click(screen.getByRole('link', { name: 'the policy' }));
   expect(opened).toHaveBeenCalledWith({ url: 'https://example.com/policy' });
 });
+
+it('renders headings larger and bolder than body text', () => {
+  const { container } = render(<AssistantMarkdown text={'## Summary\n\n### Details\n\nbody'} />);
+  expect(container.querySelector('h2')).toHaveClass('text-body-md', 'font-semibold');
+  expect(container.querySelector('h3')).toHaveClass('text-body-sm', 'font-semibold');
+});
+
+it('renders a table with padded cells inside a horizontally scrollable frame', () => {
+  const { container } = render(
+    <AssistantMarkdown text={'| Year | Hours |\n|------|-------|\n| 2024 | 9,237 |'} />,
+  );
+  const table = container.querySelector('table');
+  expect(table?.parentElement).toHaveClass('overflow-x-auto');
+  expect(screen.getByRole('columnheader', { name: 'Year' })).toHaveClass('px-2', 'text-left');
+  expect(screen.getByRole('cell', { name: '9,237' })).toHaveClass('px-2', 'border-t');
+});
+
+it('keeps the column alignment the answer asked for', () => {
+  render(<AssistantMarkdown text={'| Total |\n|:-----:|\n| 26,184 |'} />);
+  expect(screen.getByRole('cell', { name: '26,184' })).toHaveStyle({ textAlign: 'center' });
+});
+
+it('draws a horizontal rule as a soft divider', () => {
+  const { container } = render(<AssistantMarkdown text={'above\n\n---\n\nbelow'} />);
+  expect(container.querySelector('hr')).toHaveClass('border-outline-variant');
+});
+
+it('renders a fenced code block without the inline code chip styling', () => {
+  const { container } = render(<AssistantMarkdown text={'```\nlet total = 1;\n```'} />);
+  expect(container.querySelector('pre')).toHaveClass('overflow-x-auto', 'font-mono');
+  expect(container.querySelector('pre code')).not.toHaveClass('px-1');
+  expect(container.querySelector('pre code')).toHaveTextContent('let total = 1;');
+});
+
+it('renders a quote with a left border', () => {
+  const { container } = render(<AssistantMarkdown text={'> quoted note'} />);
+  expect(container.querySelector('blockquote')).toHaveClass('border-l-2');
+});

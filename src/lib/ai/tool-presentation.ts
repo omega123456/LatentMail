@@ -17,6 +17,8 @@ import type { AiChatCatalogue, AiChatErrorKind } from '@/lib/types/ipc';
 
 export type ToolTargetStyle = 'plain' | 'code' | 'semanticFilter';
 
+export const TOOL_TEXT_SEPARATOR = ' · ';
+
 export type ToolPresentation = {
   icon: LucideIcon;
   running: string;
@@ -184,6 +186,42 @@ export function formatToolCount(tool: string, count: number | null): string | nu
   const unit = toolPresentation(tool).countUnit;
   if (unit === null) return null;
   return formatCount(count, unit.singular, unit.plural);
+}
+
+type ToolInput = Record<string, unknown>;
+type ToolInputQualifier = (input: ToolInput) => string | null;
+
+const OLDEST_SORT = 'oldest';
+const OLDEST_FIRST_LABEL = 'oldest first';
+
+function isPositiveNumber(value: unknown): value is number {
+  return typeof value === 'number' && value > 0;
+}
+
+function searchSortQualifier(input: ToolInput): string | null {
+  return input.sort === OLDEST_SORT ? OLDEST_FIRST_LABEL : null;
+}
+
+function searchOffsetQualifier(input: ToolInput): string | null {
+  const offset = input.offset;
+  if (!isPositiveNumber(offset)) return null;
+  const firstShownPosition = offset + 1;
+  return `from #${firstShownPosition}`;
+}
+
+const TOOL_INPUT_QUALIFIERS: Record<string, ToolInputQualifier[]> = {
+  search_messages: [searchSortQualifier, searchOffsetQualifier],
+};
+
+function isPresent(text: string | null): text is string {
+  return text !== null;
+}
+
+export function toolInputQualifier(tool: string, input: ToolInput): string | null {
+  const qualifiers = TOOL_INPUT_QUALIFIERS[tool] ?? [];
+  const labels = qualifiers.map((qualifier) => qualifier(input)).filter(isPresent);
+  if (labels.length === 0) return null;
+  return labels.join(TOOL_TEXT_SEPARATOR);
 }
 
 function formatCatalogueChangeNames(names: string[]): string {

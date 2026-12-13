@@ -1127,7 +1127,7 @@ fn assert_ai_message_search_plans(connection: &rusqlite::Connection) {
 fn assert_ai_count_and_contact_plans(connection: &rusqlite::Connection) {
     let text_count_plan = query_plan(
         connection,
-        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid WHERE message_search MATCH 'invoice' AND m.account_id='account'",
+        "EXPLAIN QUERY PLAN SELECT COUNT(*),MIN(m.sent_at),MAX(m.sent_at) FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid WHERE message_search MATCH 'invoice' AND m.account_id='account'",
     );
     assert!(plan_has(
         &text_count_plan,
@@ -1137,7 +1137,7 @@ fn assert_ai_count_and_contact_plans(connection: &rusqlite::Connection) {
 
     let filter_count_plan = query_plan(
         connection,
-        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM messages m WHERE m.account_id='account' AND m.is_unread=1",
+        "EXPLAIN QUERY PLAN SELECT COUNT(*),MIN(m.sent_at),MAX(m.sent_at) FROM messages m WHERE m.account_id='account' AND m.is_unread=1",
     );
     assert!(
         filter_count_plan

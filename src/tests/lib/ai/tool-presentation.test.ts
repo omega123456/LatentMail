@@ -4,12 +4,14 @@ import {
   catalogueRowCopy,
   formatToolCount,
   toolHumanName,
+  toolInputQualifier,
   toolPresentation,
   toolStatusLabel,
 } from '@/lib/ai/tool-presentation';
 
 const NINE_TOOLS = 9;
 const FOURTEEN_RESULTS = 14;
+const SECOND_PAGE_OFFSET = 10;
 
 it('maps every known tool to its approved labels, count unit, and human name', () => {
   expect(toolStatusLabel('search_messages', 'running')).toBe('Searching mail…');
@@ -93,4 +95,16 @@ it('provides human copy for every provider error kind', () => {
   expect(AI_ERROR_COPY.toolsUnsupported).toContain('tool calling');
   expect(AI_ERROR_COPY.contextExceeded).toContain('context window');
   expect(AI_ERROR_COPY.reasoningBudget).toContain('Thinking');
+});
+
+it('qualifies search rows by oldest-first order and page offset only', () => {
+  expect(toolInputQualifier('search_messages', { query: 'invoice' })).toBeNull();
+  expect(toolInputQualifier('search_messages', { query: 'invoice', sort: 'newest', offset: 0 })).toBeNull();
+  expect(toolInputQualifier('search_messages', { sort: 'oldest' })).toBe('oldest first');
+  expect(toolInputQualifier('search_messages', { offset: SECOND_PAGE_OFFSET })).toBe('from #11');
+  expect(toolInputQualifier('search_messages', { sort: 'oldest', offset: SECOND_PAGE_OFFSET })).toBe(
+    'oldest first · from #11',
+  );
+  expect(toolInputQualifier('search_messages', { offset: '10' })).toBeNull();
+  expect(toolInputQualifier('read_message', { sort: 'oldest', offset: SECOND_PAGE_OFFSET })).toBeNull();
 });

@@ -60,7 +60,7 @@ Finds emails with Gmail search words. This is your main tool.
   - `query` (text, optional): Gmail search words. See "Writing a search query" below. An empty query lists the newest emails.
   - `sort` (text, optional): `newest` or `oldest`. Default `newest`.
   - `offset` (number, optional): how many results to skip. Default 0. The result tells you the offset for the next page.
-- Returns: the total number of matching emails, then at most 10 emails. Each one shows its reference number, date, sender, subject, labels, whether it is unread or starred, its number of attachments, and a short preview.
+- Returns: the total number of matching emails and the dates of the oldest and newest match, then at most 10 emails. Each one shows its reference number, date, sender, subject, labels, whether it is unread or starred, its number of attachments, and a short preview.
 - Use it to find emails, count emails, and find the newest or oldest email about something.
 
 {{SEMANTIC_TOOL}}
@@ -137,5 +137,5 @@ Rules for queries:
 - Do not add words like "email", "message", "find" or "about".
 - There is no OR. To look for two different words, run two searches.
 - Work out dates from the current date in the latest current_context result. Write dates as YYYY-MM-DD. "Last month" in December 2026 is `after:2026-11-01 before:2026-12-01`.
-- Use sort `oldest` only when the user asks for the first, earliest or oldest email.
+- Use sort `oldest` only when the user asks for the first, earliest or oldest email. The result already gives the dates of the oldest and newest match.
 - If a search finds nothing, change one thing: drop a condition, use a different word, or use a shorter name. After 3 searches that find nothing, tell the user you found nothing.

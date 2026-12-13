@@ -23,10 +23,10 @@ pub use repositories::{
     LabelRowStatements, MembershipStatements, Message, MessageBodyUpdate, MessageKey,
     MessageRepository, MessageSearchPageQuery, MessageSearchRow, MessageSearchSort,
     MutationHistoryUpdate, Operation, OperationRepository, RecipientRoles, RecipientRolesUpdate,
-    ReconciliationMessage, ReconciliationStatements, SearchCountQuery, SearchPageQuery,
-    SearchRepository, SettingEntry, SettingRepository, TerminalOutcome, Thread, ThreadIdentity,
-    ThreadKey, ThreadListRow, ThreadPageCursor, ThreadPageQuery, ThreadRepository, TraversalCursor,
-    TraversalCursorRepository, TraversalKind,
+    ReconciliationMessage, ReconciliationStatements, SearchCountQuery, SearchMatchSummary,
+    SearchPageQuery, SearchRepository, SettingEntry, SettingRepository, TerminalOutcome, Thread,
+    ThreadIdentity, ThreadKey, ThreadListRow, ThreadPageCursor, ThreadPageQuery, ThreadRepository,
+    TraversalCursor, TraversalCursorRepository, TraversalKind,
 };
 pub use retrieval::{
     passage_body, similarity_from_distance, CandidatePassage, CandidateQuery, PassageSource,

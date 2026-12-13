@@ -46,6 +46,13 @@ pub struct SearchCountQuery<'a> {
     pub scope: &'a crate::search::scope::ScopeFilter,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchMatchSummary {
+    pub total: i64,
+    pub oldest_sent_at: Option<i64>,
+    pub newest_sent_at: Option<i64>,
+}
+
 pub struct SearchRepository;
 
 impl SearchRepository {
@@ -124,13 +131,20 @@ impl SearchRepository {
         Ok(rows)
     }
 
-    pub fn count_messages(connection: &Connection, query: SearchCountQuery<'_>) -> Result<i64> {
+    pub fn match_summary(
+        connection: &Connection,
+        query: SearchCountQuery<'_>,
+    ) -> Result<SearchMatchSummary> {
         let clause = search_predicate_sql(&query);
-        let select_from = message_search_count_select_from(query.parsed.has_text_term);
+        let select_from = message_search_summary_select_from(query.parsed.has_text_term);
         let sql = [select_from, clause.sql.as_str()].concat();
         let mut statement = connection.prepare_cached(&sql)?;
         statement.query_row(rusqlite::params_from_iter(clause.values.iter()), |row| {
-            row.get(0)
+            Ok(SearchMatchSummary {
+                total: row.get(0)?,
+                oldest_sent_at: row.get(1)?,
+                newest_sent_at: row.get(2)?,
+            })
         })
     }
 }
@@ -160,11 +174,11 @@ fn message_search_select_from(has_text_term: bool) -> &'static str {
     " FROM messages m WHERE "
 }
 
-fn message_search_count_select_from(has_text_term: bool) -> &'static str {
+fn message_search_summary_select_from(has_text_term: bool) -> &'static str {
     if has_text_term {
-        return "SELECT COUNT(*) FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid WHERE ";
+        return "SELECT COUNT(*),MIN(m.sent_at),MAX(m.sent_at) FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid WHERE ";
     }
-    "SELECT COUNT(*) FROM messages m WHERE "
+    "SELECT COUNT(*),MIN(m.sent_at),MAX(m.sent_at) FROM messages m WHERE "
 }
 
 fn message_search_order_sql(sort: MessageSearchSort) -> &'static str {

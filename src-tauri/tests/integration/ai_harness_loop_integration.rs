@@ -213,7 +213,7 @@ impl<R: Runtime> Tool<R> for SyntheticSearch {
 }
 
 fn synthetic_page<R: Runtime>(context: &ToolContext<R>, arguments: SearchMessagesArgs) -> ToolOutcome {
-    if arguments.query == "error" {
+    if arguments.query.starts_with("error") {
         return ToolOutcome::failed(ToolFailure::public("Unavailable".to_owned()), None);
     }
     let total = match arguments.query.as_str() {
@@ -223,13 +223,13 @@ fn synthetic_page<R: Runtime>(context: &ToolContext<R>, arguments: SearchMessage
         _ => SEARCH_PAGE_SIZE,
     };
     let mut display = ToolDisplay {
-        count: (arguments.query != "missing").then_some(total),
+        count: (!arguments.query.starts_with("missing")).then_some(total),
         ..ToolDisplay::default()
     };
     let end = total.min(arguments.offset + SEARCH_PAGE_SIZE);
     for index in arguments.offset..end {
         let assigned = context.references.assign(MessageIdentity {
-            message_id: format!("report-{index}"),
+            message_id: format!("{}-report-{index}", arguments.query),
             thread_id: format!("thread-{index}"),
             sender: "Sender <sender@example.com>".into(),
             subject: format!("Report {index}"),
@@ -370,39 +370,39 @@ async fn late_recovery_round_preserves_the_hard_cap() {
 #[tokio::test]
 async fn repeated_empty_searches_force_then_retry_without_tools_but_never_execute_a_tool_only_final() {
     let empty = search_response("empty", "newest", 0);
-    let mut script = vec![empty; 4];
+    let mut script = vec![empty; 3];
     script.push(search_response("ignored", "newest", 0));
     script.push(search_response("ignored again", "newest", 0));
     let replay = replay_searches(script).await;
-    assert!(!replay.prompt(3).contains(WARNING));
-    assert!(replay.prompt(4).contains(WARNING));
-    assert_eq!(replay.requests.len(), 6);
-    assert_eq!(replay.requests[4]["tools"], replay.requests[0]["tools"]);
-    assert!(replay.requests[5].get("tools").is_none());
-    assert_eq!(replay.requests[5]["messages"], replay.requests[4]["messages"]);
-    assert_eq!(final_answer_wait_rounds(&replay.events), [5, 5]);
+    assert!(!replay.prompt(2).contains(WARNING));
+    assert!(replay.prompt(3).contains(WARNING));
+    assert_eq!(replay.requests.len(), 5);
+    assert_eq!(replay.requests[3]["tools"], replay.requests[0]["tools"]);
+    assert!(replay.requests[4].get("tools").is_none());
+    assert_eq!(replay.requests[4]["messages"], replay.requests[3]["messages"]);
+    assert_eq!(final_answer_wait_rounds(&replay.events), [4, 4]);
     let done = replay.events.last().unwrap();
     assert_eq!(done["outcome"], "failed");
     assert_eq!(done["error"]["kind"], "invalidResponse");
-    assert!(!replay.events.iter().any(|event| event["round"] == 5 && event["kind"] == "toolCallStarted"));
+    assert!(!replay.events.iter().any(|event| event["round"] == 4 && event["kind"] == "toolCallStarted"));
 }
 
 #[tokio::test]
 async fn a_forced_answer_that_calls_tools_is_asked_again_without_tools() {
     let empty = search_response("empty", "newest", 0);
-    let mut script = vec![empty; 4];
+    let mut script = vec![empty; 3];
     script.push(search_response("ignored", "newest", 0));
     script.push(sse_response(&sse_text("Nothing new turned up.")));
     let replay = replay_searches(script).await;
-    assert_eq!(replay.requests.len(), 6);
-    assert_eq!(replay.requests[4]["tools"], replay.requests[0]["tools"]);
-    assert!(replay.requests[5].get("tools").is_none());
-    assert_eq!(replay.requests[5]["messages"], replay.requests[4]["messages"]);
-    assert_eq!(final_answer_wait_rounds(&replay.events), [5, 5]);
-    assert!(!replay.events.iter().any(|event| event["round"] == 5 && event["kind"] == "toolCallStarted"));
+    assert_eq!(replay.requests.len(), 5);
+    assert_eq!(replay.requests[3]["tools"], replay.requests[0]["tools"]);
+    assert!(replay.requests[4].get("tools").is_none());
+    assert_eq!(replay.requests[4]["messages"], replay.requests[3]["messages"]);
+    assert_eq!(final_answer_wait_rounds(&replay.events), [4, 4]);
+    assert!(!replay.events.iter().any(|event| event["round"] == 4 && event["kind"] == "toolCallStarted"));
     let done = replay.events.last().unwrap();
     assert_eq!(done["outcome"], "searchStalled");
-    assert_eq!(done["finalRound"], 5);
+    assert_eq!(done["finalRound"], 4);
 }
 
 fn final_answer_wait_rounds(events: &[Value]) -> Vec<u64> {
@@ -413,23 +413,25 @@ fn final_answer_wait_rounds(events: &[Value]) -> Vec<u64> {
         .collect()
 }
 
+const ERROR_RETRY_NOTICE: &str = "returned an error twice in a row";
+
 #[tokio::test]
-async fn mixed_batches_changed_totals_and_failed_repeats_do_not_stall() {
+async fn mixed_batches_changed_totals_and_failures_do_not_stall() {
     let mixed = sse_response(&sse_tool_calls(None, vec![
         ("c1", SEARCH_MESSAGES_NAME, r#"{"query":"changing"}"#),
         ("c2", SEARCH_MESSAGES_NAME, r#"{"offset":501}"#),
     ]));
     let mut script = vec![mixed, search_response("changing", "oldest", 0), search_response("changing", "oldest", 1)];
-    for query in ["error", "missing"] {
-        script.extend(vec![search_response(query, "newest", 0); 4]);
+    for query in ["error one", "error two", "missing one", "missing two"] {
+        script.push(search_response(query, "newest", 0));
     }
-    script.push(search_response("Case", "newest", 500));
-    script.push(search_response("Case", "newest", 500));
-    script.push(search_response("case", "newest", 500));
     script.push(sse_response(&sse_text("Done")));
     let replay = replay_searches(script).await;
     assert_round_starts_precede_its_finishes(&replay.events, 1);
-    assert!(!replay.prompt(15).contains(WARNING));
+    assert!(!replay.prompt(5).contains(ERROR_RETRY_NOTICE));
+    assert_eq!(replay.prompt(6).matches(ERROR_RETRY_NOTICE).count(), 1);
+    assert_eq!(replay.prompt(8).matches(ERROR_RETRY_NOTICE).count(), 1);
+    assert!(!replay.prompt(8).contains(WARNING));
     assert_eq!(replay.events.last().unwrap()["outcome"], "complete");
 }
 
@@ -502,13 +504,13 @@ fn sse_chunk(delta: Value, finish_reason: Option<&str>) -> String {
     format!("data: {payload}\n\n")
 }
 
-fn sse_response(body: &str) -> ResponseTemplate {
+pub(super) fn sse_response(body: &str) -> ResponseTemplate {
     ResponseTemplate::new(200)
         .insert_header("content-type", "text/event-stream")
         .set_body_string(body.to_owned())
 }
 
-fn sse_text(text: &str) -> String {
+pub(super) fn sse_text(text: &str) -> String {
     format!(
         "{}{}data: [DONE]\n\n",
         sse_chunk(json!({"content": text}), None),
@@ -516,7 +518,7 @@ fn sse_text(text: &str) -> String {
     )
 }
 
-fn sse_tool_calls(interim: Option<&str>, calls: Vec<(&str, &str, &str)>) -> String {
+pub(super) fn sse_tool_calls(interim: Option<&str>, calls: Vec<(&str, &str, &str)>) -> String {
     let mut output = String::new();
     if let Some(text) = interim {
         output.push_str(&sse_chunk(json!({"content": text}), None));
@@ -538,14 +540,14 @@ fn sse_tool_calls(interim: Option<&str>, calls: Vec<(&str, &str, &str)>) -> Stri
     output
 }
 
-struct LoopFixture {
+pub(super) struct LoopFixture {
     _directory: tempfile::TempDir,
-    app: tauri::App<tauri::test::MockRuntime>,
-    service: AiService,
-    events: Arc<Mutex<Vec<Value>>>,
+    pub(super) app: tauri::App<tauri::test::MockRuntime>,
+    pub(super) service: AiService,
+    pub(super) events: Arc<Mutex<Vec<Value>>>,
 }
 
-async fn build_fixture(base_url: &str) -> LoopFixture {
+pub(super) async fn build_fixture(base_url: &str) -> LoopFixture {
     let directory = tempfile::tempdir().unwrap();
     let storage = Storage::open(directory.path().join("mail.sqlite")).unwrap();
     AccountRepository::upsert(&storage.connection().unwrap(), &sample_account()).unwrap();
@@ -619,7 +621,7 @@ async fn configure_ready_account(
         .unwrap();
 }
 
-async fn wait_for_done(events: &Arc<Mutex<Vec<Value>>>, count: usize) -> Vec<Value> {
+pub(super) async fn wait_for_done(events: &Arc<Mutex<Vec<Value>>>, count: usize) -> Vec<Value> {
     tokio::time::timeout(Duration::from_secs(2), poll_done(events, count))
         .await
         .unwrap()
@@ -730,7 +732,7 @@ async fn wait_for_client_to_close(connection: &mut TcpStream) {
     while connection.read(&mut buffer).await.unwrap_or_default() > 0 {}
 }
 
-async fn mount_script(server: &MockServer, responses: Vec<ResponseTemplate>) -> Arc<Mutex<Vec<Value>>> {
+pub(super) async fn mount_script(server: &MockServer, responses: Vec<ResponseTemplate>) -> Arc<Mutex<Vec<Value>>> {
     let captured: Arc<Mutex<Vec<Value>>> = Arc::default();
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
@@ -1082,7 +1084,7 @@ async fn execute_barrier_tool(key: String, count: usize, refs: BarrierToolRefs) 
 }
 
 #[tokio::test]
-async fn same_round_duplicates_run_later_repeats_are_refused_and_followup_reruns_as_specified() {
+async fn same_round_and_later_repeats_are_refused_and_followup_reruns_as_specified() {
     let server = MockServer::start().await;
     mount_script(
         &server,
@@ -1143,7 +1145,7 @@ async fn same_round_duplicates_run_later_repeats_are_refused_and_followup_reruns
     }
 
     let events = fixture.events.lock().unwrap().clone();
-    assert_eq!(executions.load(Ordering::SeqCst), 3);
+    assert_eq!(executions.load(Ordering::SeqCst), 2);
     assert_repeat_and_validation_events(&events);
 }
 
@@ -1155,11 +1157,15 @@ fn finished_row<'a>(events: &'a [Value], call_id: &str) -> &'a Value {
 }
 
 fn assert_repeat_and_validation_events(events: &[Value]) {
-    for same_round_call_id in ["c1", "c2"] {
-        let row = finished_row(events, same_round_call_id);
-        assert_eq!(row["outcome"], "done");
-        assert_eq!(row["error"], Value::Null);
-    }
+    let first = finished_row(events, "c1");
+    assert_eq!(first["outcome"], "done");
+    assert_eq!(first["error"], Value::Null);
+    let same_round_repeat = finished_row(events, "c2");
+    assert_eq!(same_round_repeat["outcome"], "failed");
+    assert_eq!(
+        same_round_repeat["error"],
+        "You already called lookup_fake with this input in this round. Use that call's result."
+    );
     let refused = finished_row(events, "c5");
     assert_eq!(refused["outcome"], "failed");
     assert_eq!(

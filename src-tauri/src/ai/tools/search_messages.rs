@@ -13,7 +13,7 @@ use crate::{
     },
     storage::{
         Label, LabelRepository, MessageSearchPageQuery, MessageSearchRow, MessageSearchSort,
-        SearchCountQuery, SearchRepository,
+        SearchCountQuery, SearchMatchSummary, SearchRepository,
     },
 };
 
@@ -33,6 +33,8 @@ pub const SEARCH_PAGE_SIZE: usize = 10;
 pub const SEARCH_OFFSET_CAP: usize = 500;
 const SNIPPET_MAX_CHARS: usize = 200;
 const SEARCH_ROW_SEPARATOR: &str = "\n";
+const NEWEST_FIRST_LABEL: &str = "newest first";
+const OLDEST_FIRST_LABEL: &str = "oldest first";
 const EXAMPLE: &str = r#"{"query":"from:anna@example.com invoice","sort":"newest","offset":0}"#;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
@@ -125,7 +127,7 @@ impl<R: Runtime> Tool<R> for SearchMessagesTool {
 }
 
 struct SearchQueryResult {
-    total: i64,
+    summary: SearchMatchSummary,
     rows: Vec<MessageSearchRow>,
     label_names: HashMap<String, String>,
 }
@@ -137,6 +139,7 @@ enum SearchLoadOutcome {
 
 struct SearchRenderInput {
     target: Option<String>,
+    sort: SearchSort,
     offset: usize,
     results: SearchQueryResult,
 }
@@ -173,6 +176,7 @@ async fn execute_search_messages<R: Runtime>(
             context,
             SearchRenderInput {
                 target: target,
+                sort: args.sort,
                 offset: args.offset,
                 results: results,
             },
@@ -200,7 +204,7 @@ async fn load_search_results<R: Runtime>(
                 Ok(pair) => pair,
                 Err(unknown) => return Ok(SearchLoadOutcome::UnknownLabel(unknown)),
             };
-            let total = SearchRepository::count_messages(
+            let summary = SearchRepository::match_summary(
                 connection,
                 SearchCountQuery {
                     account_id: &account_id,
@@ -224,7 +228,7 @@ async fn load_search_results<R: Runtime>(
                 .map(|label| (label.id, label.name))
                 .collect();
             Ok(SearchLoadOutcome::Results(SearchQueryResult {
-                total: total,
+                summary: summary,
                 rows: rows,
                 label_names: label_names,
             }))
@@ -259,17 +263,15 @@ fn render_search_results<R: Runtime>(
     context: &ToolContext<R>,
     input: SearchRenderInput,
 ) -> ToolOutcome {
-    let total = usize::try_from(input.results.total).unwrap_or(0);
+    let total = usize::try_from(input.results.summary.total).unwrap_or(0);
     if total == 0 {
         return empty_search_outcome(input.target, "Found 0 matching emails.".to_owned(), 0);
     }
+    let matches = matching_emails_text(&input.results.summary);
     if input.results.rows.is_empty() {
         return empty_search_outcome(
             input.target,
-            format!(
-                "Found {total} matching emails. No results at offset {}.",
-                input.offset
-            ),
+            format!("{matches}. No results at offset {}.", input.offset),
             total,
         );
     }
@@ -292,7 +294,10 @@ fn render_search_results<R: Runtime>(
     };
     let next_offset = end;
     let content = render_fitted_page(FittedPage {
-        heading: format!("Found {total} matching emails (showing {start}-{end}):"),
+        heading: format!(
+            "{matches} (showing {start}-{end}, {}):",
+            sort_order_label(input.sort)
+        ),
         entries: collected.entries,
         footer: (next_offset < total).then(|| next_page_footer(next_offset)),
         separator: SEARCH_ROW_SEPARATOR,
@@ -349,14 +354,41 @@ fn format_search_row(
         false => labels,
     };
     let status = format_flags(row.message.is_unread, row.message.is_starred);
-    let preview = format_snippet(&row.message.snippet);
-    format!(
-        "[{reference}] {} | From: {} | Subject: {} | Labels: {label_text} | Status: {status} | Attachments: {}\n    Preview: {preview}",
+    let summary_line = format!(
+        "[{reference}] {} | From: {} | Subject: {} | Labels: {label_text} | Status: {status} | Attachments: {}",
         format_date(row.message.sent_at),
         display_sender(&row.message.sender),
         display_subject(&row.message.subject),
         row.attachment_count,
-    )
+    );
+    let Some(preview) = format_snippet(&row.message.snippet) else {
+        return summary_line;
+    };
+    format!("{summary_line}\n    Preview: {preview}")
+}
+
+fn matching_emails_text(summary: &SearchMatchSummary) -> String {
+    let total = summary.total;
+    let Some(span) = sent_span(summary) else {
+        return format!("Found {total} matching emails");
+    };
+    format!("Found {total} matching emails, sent {span}")
+}
+
+fn sent_span(summary: &SearchMatchSummary) -> Option<String> {
+    let oldest = format_date(summary.oldest_sent_at?);
+    let newest = format_date(summary.newest_sent_at?);
+    if oldest == newest {
+        return Some(oldest);
+    }
+    Some(format!("{oldest} to {newest}"))
+}
+
+fn sort_order_label(sort: SearchSort) -> &'static str {
+    match sort {
+        SearchSort::Newest => NEWEST_FIRST_LABEL,
+        SearchSort::Oldest => OLDEST_FIRST_LABEL,
+    }
 }
 
 fn format_flags(is_unread: bool, is_starred: bool) -> &'static str {
@@ -368,12 +400,12 @@ fn format_flags(is_unread: bool, is_starred: bool) -> &'static str {
     }
 }
 
-fn format_snippet(snippet: &str) -> String {
+fn format_snippet(snippet: &str) -> Option<String> {
     let compact = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
     if compact.is_empty() {
-        return "(no preview)".to_owned();
+        return None;
     }
-    truncate_chars(&compact, SNIPPET_MAX_CHARS)
+    Some(truncate_chars(&compact, SNIPPET_MAX_CHARS))
 }
 
 fn next_page_footer(next_offset: usize) -> String {

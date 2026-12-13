@@ -301,3 +301,53 @@ fn a_relative_date_ending_in_a_multi_byte_character_is_ignored_rather_than_panic
     let predicates = parsed.map(|query| query.predicates).unwrap_or_default();
     assert!(predicates.is_empty());
 }
+
+fn narrows(candidate: &str, broader: &str) -> bool {
+    let candidate = parse(candidate, now()).unwrap();
+    let broader = parse(broader, now()).unwrap();
+    candidate.narrows(&broader)
+}
+
+#[test]
+fn text_conditions_keep_the_column_of_each_word_and_exclusion() {
+    let parsed = parse("from:anna invoice -subject:draft -\"no preview\"", now()).unwrap();
+    assert_eq!(parsed.text_conditions.required, vec!["sender:\"anna\"", "\"invoice\""]);
+    assert_eq!(
+        parsed.text_conditions.excluded,
+        vec!["subject:\"draft\"", "\"no preview\""]
+    );
+    let exclusions_only = parse("-newsletter", now()).unwrap();
+    assert!(exclusions_only.text_conditions.required.is_empty());
+    assert_eq!(exclusions_only.text_conditions.excluded, vec!["\"newsletter\""]);
+    assert_eq!(
+        exclusions_only.predicates[0].kind,
+        PredicateKind::TextExcludes("\"newsletter\"".to_owned())
+    );
+}
+
+#[test]
+fn a_query_that_only_adds_words_exclusions_filters_or_fields_narrows_the_broader_one() {
+    assert!(narrows("drive health", "drive health"));
+    assert!(narrows("drive health report", "drive health"));
+    assert!(narrows("drive health -test", "drive health"));
+    assert!(narrows("drive health -test -\"no preview\"", "drive health -test"));
+    assert!(narrows("drive health is:unread has:attachment", "drive health"));
+    assert!(narrows("drive health newer_than:7d", "drive health"));
+    assert!(narrows("from:nas drive", "drive"));
+    assert!(narrows("drive -label:Spam", "drive"));
+    assert!(narrows("drive label:Reports", "drive label:Reports"));
+    assert!(narrows("-test -result", "-test"));
+}
+
+#[test]
+fn dropping_a_condition_or_adding_a_positive_label_does_not_narrow() {
+    assert!(!narrows("drive", "drive health"));
+    assert!(!narrows("drive health", "drive health -test"));
+    assert!(!narrows("drive", "drive is:unread"));
+    assert!(!narrows("drive newer_than:7d", "drive newer_than:30d"));
+    assert!(!narrows("from:nas", "nas"));
+    assert!(!narrows("drive in:trash", "drive"));
+    assert!(!narrows("drive label:Reports", "drive"));
+    assert!(!narrows("Drive", "drive"));
+    assert!(!narrows("-test", "-test -result"));
+}

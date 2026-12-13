@@ -2,6 +2,8 @@ import { Check, LoaderCircle, Minus, TriangleAlert } from 'lucide-react';
 import { ICON_SIZE } from '@/components/shared/icon-size';
 import {
   formatToolCount,
+  TOOL_TEXT_SEPARATOR,
+  toolInputQualifier,
   toolPresentation,
   toolStatusLabel,
   type ToolStatusKind,
@@ -10,8 +12,6 @@ import {
 import { formatShortDuration } from '@/lib/format/duration';
 import type { AssistantToolCallPart } from '@/stores/assistant/parts';
 
-const SEMANTIC_SEPARATOR = ' · ';
-
 const rowButtonClass =
   'flex w-full min-w-0 cursor-pointer items-center gap-1.75 rounded-chip px-1 py-0.75 text-left hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary dark:hover:bg-dark-surface-container-low';
 
@@ -19,6 +19,9 @@ const detailBoxClass =
   'ml-6 mt-0.5 mb-1 flex flex-col gap-0.5 rounded-chip bg-surface-container-low px-2.5 py-2 text-snippet whitespace-pre-wrap break-words text-on-surface-variant dark:bg-dark-surface-container-low dark:text-dark-on-surface-variant';
 
 const detailLabelClass = 'font-mono text-label-sm uppercase tracking-wider';
+
+const rowMetaLabelClass =
+  'shrink-0 font-mono text-label-sm tabular-nums text-on-surface-variant dark:text-dark-on-surface-variant';
 
 export function ToolStatusGlyph({ status }: { status: ToolStatusKind }) {
   if (status === 'running') {
@@ -62,14 +65,14 @@ function ToolTargetText({ target, style }: { target: string; style: ToolTargetSt
     return <code className="font-mono text-xs">{target}</code>;
   }
   if (style === 'semanticFilter') {
-    const splitIndex = target.indexOf(SEMANTIC_SEPARATOR);
+    const splitIndex = target.indexOf(TOOL_TEXT_SEPARATOR);
     if (splitIndex !== -1) {
       const query = target.slice(0, splitIndex);
-      const filter = target.slice(splitIndex + SEMANTIC_SEPARATOR.length);
+      const filter = target.slice(splitIndex + TOOL_TEXT_SEPARATOR.length);
       return (
         <>
           {query}
-          {SEMANTIC_SEPARATOR}
+          {TOOL_TEXT_SEPARATOR}
           <code className="font-mono text-xs">{filter}</code>
         </>
       );
@@ -133,9 +136,7 @@ function ToolRowTail({ part }: { part: AssistantToolCallPart }) {
   return (
     <>
       {countLabel !== null && (
-        <span className="shrink-0 font-mono text-label-sm tabular-nums text-on-surface-variant dark:text-dark-on-surface-variant">
-          {countLabel}
-        </span>
+        <span className={rowMetaLabelClass}>{countLabel}</span>
       )}
       <ToolStatusGlyph status={part.status} />
       {showDuration && (
@@ -160,6 +161,7 @@ export function AssistantToolRow({
 }) {
   const presentation = toolPresentation(part.tool);
   const Icon = presentation.icon;
+  const qualifier = toolInputQualifier(part.tool, part.input);
   const failed = part.status === 'failed';
   const expanded = expandedOverride ?? failed;
   const toneClass = failed
@@ -194,6 +196,7 @@ export function AssistantToolRow({
         ) : (
           <span className="min-w-0 flex-1" />
         )}
+        {qualifier !== null && <span className={rowMetaLabelClass}>{qualifier}</span>}
         <ToolRowTail part={part} />
       </button>
       {expanded && <ToolRowDetail part={part} />}

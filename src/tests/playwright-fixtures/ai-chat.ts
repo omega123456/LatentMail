@@ -33,8 +33,11 @@ export const playwrightAiChatRequestId = 'ai-chat-request-1';
 
 export const playwrightAiChatQuestion = 'Which invoices are still unpaid?';
 
-export const playwrightAiChatAnswer =
-  'Two invoices are still open. AutoCare Garage sent **#40218** for £284.50 on 11 August [1], and Harbor Insurance is waiting on the renewal premium [2].';
+export const playwrightAiChatAnswer = [
+  'Two invoices are still open. AutoCare Garage sent **#40218** for £284.50 on 11 August [1], and Harbor Insurance is waiting on the renewal premium [2].',
+  '### Open invoices',
+  '| Sender | Invoice | Amount |\n|--------|---------|-------:|\n| AutoCare Garage | #40218 | £284.50 |\n| Harbor Insurance | Renewal 2027 | £612.00 |',
+].join('\n\n');
 
 export const playwrightAiChatAgentStepsQuestion =
   'How much was my last electricity bill, and did it go up?';

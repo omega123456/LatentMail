@@ -8,6 +8,8 @@ import type { AssistantToolCallPart } from '@/stores/assistant/parts';
 const FOURTEEN_RESULTS = 14;
 const ELEVEN_MORE = 11;
 const DURATION_SECONDS = 2;
+const SECOND_PAGE_OFFSET = 10;
+const LONG_QUERY_REPEATS = 12;
 
 function toolPart(overrides: Partial<AssistantToolCallPart> = {}): AssistantToolCallPart {
   return {
@@ -125,4 +127,24 @@ it('formats semantic search filter target and running/stopped/notFinished states
   );
   expect(screen.getByRole('button')).toHaveTextContent('Not finished');
   expect(screen.getByText('10')).toBeInTheDocument();
+});
+
+it('keeps the sort and offset label outside the truncating search target', () => {
+  const longQuery = `${'drive health check report '.repeat(LONG_QUERY_REPEATS)}-"no preview"`;
+  render(
+    <AssistantToolRow
+      part={toolPart({
+        target: longQuery,
+        input: { query: longQuery, sort: 'oldest', offset: SECOND_PAGE_OFFSET },
+      })}
+      disclosureKey="msg:call:call-1"
+      expandedOverride={undefined}
+      onToggle={vi.fn()}
+    />,
+  );
+  const qualifier = screen.getByText('oldest first · from #11');
+  const target = screen.getByText(longQuery);
+  expect(qualifier).toHaveClass('shrink-0');
+  expect(target.closest('.truncate')).not.toContainElement(qualifier);
+  expect(screen.getByRole('button', { name: /Searched mail/ })).toContainElement(qualifier);
 });

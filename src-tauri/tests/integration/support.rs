@@ -9,9 +9,13 @@ use latentmail_lib::{
         tools::DisplayedReferences,
     },
     queue::{Executor, QueueError, QueueEventSink, QueueOperation},
-    storage::{Account, HtmlPresence, LabelRepository, Message, Storage},
+    storage::{
+        Account, AccountRepository, Attachment, AttachmentRepository, HtmlPresence, Label,
+        LabelMembershipChange, LabelRepository, Message, MessageKey, MessageRepository, Storage,
+    },
     sync::{noop_event_sink, SyncEngine, SyncEngineDeps, WorkRegistry},
 };
+use chrono::{TimeZone, Utc};
 use tokio::sync::{mpsc, oneshot};
 
 pub fn app() -> tauri::App<tauri::test::MockRuntime> {
@@ -154,4 +158,128 @@ pub fn question_only(question: impl Into<String>) -> ExchangeStart {
         question: question.into(),
         context_reading: None,
     }
+}
+
+pub fn day_ts(year: i32, month: u32, day: u32) -> i64 {
+    Utc.with_ymd_and_hms(year, month, day, 10, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp()
+}
+
+pub fn seed_accounts_and_labels(storage: &Storage) {
+    let connection = storage.connection().unwrap();
+    for (id, email) in [("acc-1", "me@example.com"), ("acc-2", "other@example.com")] {
+        AccountRepository::upsert(
+            &connection,
+            &Account {
+                id: id.into(),
+                email: email.into(),
+                display_name: id.into(),
+                avatar_url: None,
+                history_id: None,
+                needs_reauthentication: false,
+                created_at: day_ts(2026, 1, 1),
+                updated_at: day_ts(2026, 1, 1),
+            },
+        )
+        .unwrap();
+        for (label_id, name) in [
+            ("INBOX", "Inbox"),
+            ("TRASH", "Trash"),
+            ("SPAM", "Spam"),
+            ("DRAFT", "Drafts"),
+            ("UNREAD", "Unread"),
+            ("STARRED", "Starred"),
+            ("L_BILLS", "Bills"),
+            ("L_PROJECTS", "Work Projects"),
+        ] {
+            LabelRepository::upsert(
+                &connection,
+                &Label {
+                    account_id: id.into(),
+                    id: label_id.into(),
+                    name: name.into(),
+                    kind: "user".into(),
+                    color: None,
+                    message_count: 0,
+                },
+            )
+            .unwrap();
+        }
+    }
+}
+
+pub struct SeedEmail<'a> {
+    pub account_id: &'a str,
+    pub id: &'a str,
+    pub sender: &'a str,
+    pub recipients: &'a str,
+    pub subject: &'a str,
+    pub body: &'a str,
+    pub sent_at: i64,
+    pub labels: &'a [&'a str],
+    pub has_attachment: bool,
+}
+
+pub fn seed_email(connection: &rusqlite::Connection, email: SeedEmail<'_>) -> i64 {
+    MessageRepository::write_full_state(
+        connection,
+        &Message {
+            account_id: email.account_id.into(),
+            id: email.id.into(),
+            thread_id: format!("thr-{}", email.id),
+            rfc_message_id: None,
+            sender: email.sender.into(),
+            recipients: email.recipients.into(),
+            subject: email.subject.into(),
+            sent_at: email.sent_at,
+            snippet: email.body.into(),
+            html_body: None,
+            plain_body: Some(email.body.into()),
+            has_attachments: email.has_attachment,
+            is_unread: email.labels.contains(&"UNREAD"),
+            is_starred: email.labels.contains(&"STARRED"),
+            history_id: 1,
+            truncated_body: Some(email.body.into()),
+            html_presence: HtmlPresence::Absent,
+        },
+    )
+    .unwrap();
+    let key = MessageKey {
+        account_id: email.account_id,
+        message_id: email.id,
+    };
+    for label_id in email.labels {
+        MessageRepository::set_label_membership(
+            connection,
+            key,
+            LabelMembershipChange {
+                label_id: label_id,
+                present: true,
+            },
+        )
+        .unwrap();
+    }
+    if email.has_attachment {
+        AttachmentRepository::replace_for_message(
+            connection,
+            key,
+            &[Attachment {
+                attachment_id: format!("att-{}", email.id),
+                filename: "bill.pdf".into(),
+                mime_type: "application/pdf".into(),
+                size: 1024,
+                position: 0,
+            }],
+        )
+        .unwrap();
+    }
+    connection
+        .query_row(
+            "SELECT seq FROM messages WHERE account_id=?1 AND id=?2",
+            rusqlite::params![email.account_id, email.id],
+            |row| row.get(0),
+        )
+        .unwrap()
 }

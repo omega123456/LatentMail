@@ -38,6 +38,12 @@ pub struct Predicate {
     pub negated: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextConditions {
+    pub required: Vec<String>,
+    pub excluded: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedQuery {
     pub match_expression: Option<String>,
@@ -48,6 +54,7 @@ pub struct ParsedQuery {
     pub includes: Vec<String>,
     pub excludes: Vec<String>,
     pub predicates: Vec<Predicate>,
+    pub text_conditions: TextConditions,
 }
 
 impl ParsedQuery {
@@ -61,12 +68,54 @@ impl ParsedQuery {
             includes: Vec::new(),
             excludes: Vec::new(),
             predicates: Vec::new(),
+            text_conditions: TextConditions::default(),
         }
     }
 
     pub fn is_empty(&self) -> bool {
         self.match_expression.is_none() && self.predicates.is_empty()
     }
+
+    pub fn narrows(&self, broader: &ParsedQuery) -> bool {
+        let keeps_required_words =
+            contains_all(&self.text_conditions.required, &broader.text_conditions.required);
+        let keeps_excluded_words =
+            contains_all(&self.text_conditions.excluded, &broader.text_conditions.excluded);
+        let keeps_filters = contains_all(&self.filter_predicates(), &broader.filter_predicates());
+        keeps_required_words
+            && keeps_excluded_words
+            && keeps_filters
+            && self.adds_no_label_scope(broader)
+    }
+
+    fn filter_predicates(&self) -> Vec<&Predicate> {
+        self.predicates
+            .iter()
+            .filter(|predicate| !predicate.is_text_exclusion())
+            .collect()
+    }
+
+    fn adds_no_label_scope(&self, broader: &ParsedQuery) -> bool {
+        self.predicates
+            .iter()
+            .filter(|predicate| predicate.is_positive_label())
+            .all(|label| broader.predicates.contains(label))
+    }
+}
+
+impl Predicate {
+    fn is_text_exclusion(&self) -> bool {
+        matches!(self.kind, PredicateKind::TextExcludes(_))
+    }
+
+    fn is_positive_label(&self) -> bool {
+        let is_label = matches!(self.kind, PredicateKind::Label(_));
+        is_label && !self.negated
+    }
+}
+
+fn contains_all<Item: PartialEq>(superset: &[Item], subset: &[Item]) -> bool {
+    subset.iter().all(|item| superset.contains(item))
 }
 
 struct RawToken {
@@ -319,6 +368,10 @@ impl QueryAccumulator {
     }
 
     fn finish(mut self) -> ParsedQuery {
+        let text_conditions = TextConditions {
+            required: self.terms.fts_positive.clone(),
+            excluded: self.terms.fts_negative.clone(),
+        };
         let match_expression = finalize_match_expression(
             &self.terms.fts_positive,
             self.terms.fts_negative,
@@ -333,6 +386,7 @@ impl QueryAccumulator {
             includes: self.terms.includes,
             excludes: self.terms.excludes,
             predicates: self.predicates,
+            text_conditions: text_conditions,
         }
     }
 }
