@@ -4,7 +4,10 @@ use std::sync::{
 };
 
 use latentmail_lib::{
-    ai::{harness::references::AssignedReference, tools::DisplayedReferences},
+    ai::{
+        harness::{references::AssignedReference, transcript::ExchangeStart},
+        tools::DisplayedReferences,
+    },
     queue::{Executor, QueueError, QueueEventSink, QueueOperation},
     storage::{Account, HtmlPresence, LabelRepository, Message, Storage},
     sync::{noop_event_sink, SyncEngine, SyncEngineDeps, WorkRegistry},
@@ -144,4 +147,11 @@ pub fn displayed_reference(assigned: AssignedReference) -> DisplayedReferences {
     let mut displayed = DisplayedReferences::default();
     displayed.record(assigned);
     displayed
+}
+
+pub fn question_only(question: impl Into<String>) -> ExchangeStart {
+    ExchangeStart {
+        question: question.into(),
+        context_reading: None,
+    }
 }

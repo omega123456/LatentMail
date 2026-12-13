@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Local, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use latentmail_lib::{
     ai::{
         commands::{SetAiContextWindowPayload, SetAiThinkingPayload, StartAiChatPayload},
@@ -435,11 +435,8 @@ fn derived_budgets_match_specification_and_five_capped_results_fit_16k_with_thin
 
 fn assert_five_capped_results_fit_minimum_window() {
     let min_window = usize::try_from(MIN_CONTEXT_WINDOW_TOKENS).unwrap();
-    let now = Local.with_ymd_and_hms(2026, 12, 12, 14, 5, 0).unwrap();
     let system_prompt = render_system_prompt(&SystemPromptInput {
-        now: now,
         user_email: "user@example.com",
-        has_open_email: true,
         round_limit: DEFAULT_ROUND_LIMIT,
     });
     let tool_reference = render_tool_reference(true);
@@ -474,7 +471,7 @@ fn assert_five_capped_results_fit_minimum_window() {
 
 fn build_five_capped_results_transcript(char_cap: usize) -> Transcript {
     let mut transcript = Transcript::new();
-    transcript.push_exchange("How much was my last electricity bill?".into());
+    transcript.push_exchange(crate::support::question_only("How much was my last electricity bill?"));
     let capped_payload = "x".repeat(char_cap);
     let mut calls = Vec::new();
     let mut results = Vec::new();

@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Clock,
   Contact,
   Inbox,
   Mail,
@@ -34,6 +35,15 @@ const TOOL_PRESENTATION: Record<string, ToolPresentation> = {
     failed: "Couldn't load tools",
     countUnit: { singular: 'tool', plural: 'tools' },
     humanName: 'List tools',
+    targetStyle: 'plain',
+  },
+  current_context: {
+    icon: Clock,
+    running: 'Checking the time…',
+    done: 'Checked the time',
+    failed: "Couldn't check the time",
+    countUnit: null,
+    humanName: 'Check the time',
     targetStyle: 'plain',
   },
   current_view: {

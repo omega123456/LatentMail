@@ -2,8 +2,10 @@ use serde_json::{json, Value};
 
 use crate::ai::{
     harness::prompt::{render_result_stub, render_summary_section},
-    tools::LIST_TOOLS_NAME,
+    tools::{current_context::CURRENT_CONTEXT_NAME, LIST_TOOLS_NAME},
 };
+
+const SYNTHETIC_CALL_MESSAGE_COUNT: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinnedCatalogue {
@@ -11,6 +13,12 @@ pub struct PinnedCatalogue {
     pub call_id: String,
     pub result_text: String,
     pub model_tool_names: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextReading {
+    pub call_id: String,
+    pub content: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +58,19 @@ pub enum TranscriptTurn {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exchange {
     pub question: String,
+    pub context_reading: Option<ContextReading>,
     pub turns: Vec<TranscriptTurn>,
+}
+
+pub struct ExchangeStart {
+    pub question: String,
+    pub context_reading: Option<ContextReading>,
+}
+
+struct SyntheticCall<'a> {
+    call_id: &'a str,
+    tool: &'a str,
+    result: &'a str,
 }
 
 pub struct ProviderMessagesInput<'a> {
@@ -69,9 +89,10 @@ impl Transcript {
         Self::default()
     }
 
-    pub fn push_exchange(&mut self, question: String) {
+    pub fn push_exchange(&mut self, start: ExchangeStart) {
         self.exchanges.push(Exchange {
-            question: question,
+            question: start.question,
+            context_reading: start.context_reading,
             turns: Vec::new(),
         });
     }
@@ -260,7 +281,11 @@ pub fn compose_system_prompt(base_system_prompt: &str, summary: Option<&str>) ->
 
 fn exchange_message_count(exchange: &Exchange) -> usize {
     let turn_messages: usize = exchange.turns.iter().map(turn_message_count).sum();
-    1 + turn_messages
+    let reading_messages = match exchange.context_reading {
+        Some(_) => SYNTHETIC_CALL_MESSAGE_COUNT,
+        None => 0,
+    };
+    1 + reading_messages + turn_messages
 }
 
 fn turn_message_count(turn: &TranscriptTurn) -> usize {
@@ -270,23 +295,23 @@ fn turn_message_count(turn: &TranscriptTurn) -> usize {
     }
 }
 
-fn append_pinned_catalogue(messages: &mut Vec<Value>, catalogue: &PinnedCatalogue) {
+fn append_synthetic_call(messages: &mut Vec<Value>, call: SyntheticCall<'_>) {
     messages.push(json!({
         "role": "assistant",
         "content": Value::Null,
         "tool_calls": [{
-            "id": catalogue.call_id,
+            "id": call.call_id,
             "type": "function",
             "function": {
-                "name": LIST_TOOLS_NAME,
+                "name": call.tool,
                 "arguments": "{}",
             },
         }],
     }));
     messages.push(json!({
         "role": "tool",
-        "tool_call_id": catalogue.call_id,
-        "content": catalogue.result_text,
+        "tool_call_id": call.call_id,
+        "content": call.result,
     }));
 }
 
@@ -348,6 +373,12 @@ fn append_turn_messages(messages: &mut Vec<Value>, turn: &TranscriptTurn) {
 
 fn append_exchange_blocks(blocks: &mut Vec<String>, exchange: &Exchange) {
     blocks.push(format!("USER:\n{}", exchange.question));
+    if let Some(reading) = &exchange.context_reading {
+        blocks.push(format!(
+            "TOOL RESULT ({CURRENT_CONTEXT_NAME}):\n{}",
+            reading.content
+        ));
+    }
     for turn in &exchange.turns {
         append_turn_blocks(blocks, turn);
     }
@@ -407,7 +438,24 @@ fn append_exchange_messages(
         "content": exchange.question,
     }));
     if let Some(catalogue) = pinned {
-        append_pinned_catalogue(messages, catalogue);
+        append_synthetic_call(
+            messages,
+            SyntheticCall {
+                call_id: &catalogue.call_id,
+                tool: LIST_TOOLS_NAME,
+                result: &catalogue.result_text,
+            },
+        );
+    }
+    if let Some(reading) = &exchange.context_reading {
+        append_synthetic_call(
+            messages,
+            SyntheticCall {
+                call_id: &reading.call_id,
+                tool: CURRENT_CONTEXT_NAME,
+                result: &reading.content,
+            },
+        );
     }
     for turn in &exchange.turns {
         append_turn_messages(messages, turn);

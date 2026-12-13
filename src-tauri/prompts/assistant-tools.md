@@ -9,6 +9,13 @@ Shows this list.
 - Input: none.
 - You do not need to call it again. This list stays available for the whole conversation.
 
+## current_context
+
+Shows the current date and time, and whether the user has an email open.
+
+- Input: none.
+- The app already calls it for you at the start of every question. Call it yourself only when you need the time again during a long investigation.
+
 ## current_view
 
 Shows the email conversation the user has open on screen right now.
@@ -129,6 +136,6 @@ Rules for queries:
 - Use 1 to 3 key words. Every word must appear in the email, so more words find fewer emails.
 - Do not add words like "email", "message", "find" or "about".
 - There is no OR. To look for two different words, run two searches.
-- Work out dates from the current date in your instructions. Write dates as YYYY-MM-DD. "Last month" in December 2026 is `after:2026-11-01 before:2026-12-01`.
+- Work out dates from the current date in the latest current_context result. Write dates as YYYY-MM-DD. "Last month" in December 2026 is `after:2026-11-01 before:2026-12-01`.
 - Use sort `oldest` only when the user asks for the first, earliest or oldest email.
 - If a search finds nothing, change one thing: drop a condition, use a different word, or use a shorter name. After 3 searches that find nothing, tell the user you found nothing.

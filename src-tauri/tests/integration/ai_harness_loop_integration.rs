@@ -257,9 +257,9 @@ impl SearchReplay {
 
     fn assert_forced(&self, round: usize, outcome: &str) {
         assert_eq!(self.requests.len(), round);
-        assert!(self.requests[..round - 1].iter().all(|request| request.get("tools").is_some()));
+        assert!(self.requests.iter().all(|request| request.get("tools").is_some()));
         let request = &self.requests[round - 1];
-        assert!(request.get("tools").is_none());
+        assert_eq!(request["tools"], self.requests[0]["tools"]);
         assert_eq!(request["messages"].as_array().unwrap().last().unwrap()["content"], "Answer now.");
         let waits: Vec<_> = self.events.iter().filter(|event| event["phase"] == "finalAnswer").collect();
         assert_eq!(waits.len(), 1);
@@ -368,18 +368,49 @@ async fn late_recovery_round_preserves_the_hard_cap() {
 }
 
 #[tokio::test]
-async fn repeated_empty_searches_force_but_never_execute_a_tool_only_final() {
+async fn repeated_empty_searches_force_then_retry_without_tools_but_never_execute_a_tool_only_final() {
     let empty = search_response("empty", "newest", 0);
     let mut script = vec![empty; 4];
     script.push(search_response("ignored", "newest", 0));
+    script.push(search_response("ignored again", "newest", 0));
     let replay = replay_searches(script).await;
     assert!(!replay.prompt(3).contains(WARNING));
     assert!(replay.prompt(4).contains(WARNING));
-    assert!(replay.requests[4].get("tools").is_none());
+    assert_eq!(replay.requests.len(), 6);
+    assert_eq!(replay.requests[4]["tools"], replay.requests[0]["tools"]);
+    assert!(replay.requests[5].get("tools").is_none());
+    assert_eq!(replay.requests[5]["messages"], replay.requests[4]["messages"]);
+    assert_eq!(final_answer_wait_rounds(&replay.events), [5, 5]);
     let done = replay.events.last().unwrap();
     assert_eq!(done["outcome"], "failed");
     assert_eq!(done["error"]["kind"], "invalidResponse");
     assert!(!replay.events.iter().any(|event| event["round"] == 5 && event["kind"] == "toolCallStarted"));
+}
+
+#[tokio::test]
+async fn a_forced_answer_that_calls_tools_is_asked_again_without_tools() {
+    let empty = search_response("empty", "newest", 0);
+    let mut script = vec![empty; 4];
+    script.push(search_response("ignored", "newest", 0));
+    script.push(sse_response(&sse_text("Nothing new turned up.")));
+    let replay = replay_searches(script).await;
+    assert_eq!(replay.requests.len(), 6);
+    assert_eq!(replay.requests[4]["tools"], replay.requests[0]["tools"]);
+    assert!(replay.requests[5].get("tools").is_none());
+    assert_eq!(replay.requests[5]["messages"], replay.requests[4]["messages"]);
+    assert_eq!(final_answer_wait_rounds(&replay.events), [5, 5]);
+    assert!(!replay.events.iter().any(|event| event["round"] == 5 && event["kind"] == "toolCallStarted"));
+    let done = replay.events.last().unwrap();
+    assert_eq!(done["outcome"], "searchStalled");
+    assert_eq!(done["finalRound"], 5);
+}
+
+fn final_answer_wait_rounds(events: &[Value]) -> Vec<u64> {
+    events
+        .iter()
+        .filter(|event| event["phase"] == "finalAnswer")
+        .filter_map(|event| event["round"].as_u64())
+        .collect()
 }
 
 #[tokio::test]
@@ -859,7 +890,7 @@ async fn text_fallback_tool_calls_execute_replay_natively_and_hide_tags() {
 }
 
 #[tokio::test]
-async fn round_limit_runs_final_round_tools_then_forces_answer_now_without_tools() {
+async fn round_limit_runs_final_round_tools_then_forces_answer_now_with_the_same_tools() {
     let server = MockServer::start().await;
     let captured = mount_script(
         &server,
@@ -916,7 +947,7 @@ async fn round_limit_runs_final_round_tools_then_forces_answer_now_without_tools
 
     let requests = captured.lock().unwrap().clone();
     assert_eq!(requests.len(), 3);
-    assert!(requests[2].get("tools").is_none());
+    assert_eq!(requests[2]["tools"], requests[0]["tools"]);
     let last_msg = requests[2]["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(last_msg["role"], "user");
     assert_eq!(last_msg["content"], "Answer now.");
@@ -1224,15 +1255,17 @@ fn tool_result_call_ids(request: &Value) -> Vec<String> {
         .iter()
         .filter(|message| message["role"] == "tool")
         .filter_map(|message| message["tool_call_id"].as_str())
-        .filter(|call_id| !is_catalogue_call_id(call_id))
+        .filter(|call_id| !is_synthetic_call_id(call_id))
         .map(str::to_owned)
         .collect()
 }
 
-const CATALOGUE_CALL_ID_PREFIX: &str = "call-list-tools";
+const SYNTHETIC_CALL_ID_PREFIXES: [&str; 2] = ["call-list-tools", "call-current-context"];
 
-fn is_catalogue_call_id(call_id: &str) -> bool {
-    call_id.starts_with(CATALOGUE_CALL_ID_PREFIX)
+fn is_synthetic_call_id(call_id: &str) -> bool {
+    SYNTHETIC_CALL_ID_PREFIXES
+        .iter()
+        .any(|prefix| call_id.starts_with(prefix))
 }
 
 #[tokio::test]
@@ -1431,7 +1464,7 @@ fn supersede_with_committed_successor(service: &AiService, cancelled_request: &s
         })
         .unwrap();
     let mut successor_transcript = successor.conversation.transcript.clone();
-    successor_transcript.push_exchange(successor.question.clone());
+    successor_transcript.push_exchange(crate::support::question_only(successor.question.clone()));
     successor_transcript.push_turn(TranscriptTurn::AssistantText {
         text: "Successor answer".to_owned(),
     });
@@ -1441,6 +1474,7 @@ fn supersede_with_committed_successor(service: &AiService, cancelled_request: &s
             transcript: successor_transcript.clone(),
             pinned_catalogue: successor.conversation.pinned_catalogue.clone(),
             summary: None,
+            system_prompt: "SYSTEM".into(),
         })
         .unwrap();
     assert!(committed);

@@ -23,6 +23,12 @@ it('maps every known tool to its approved labels, count unit, and human name', (
   expect(formatToolCount('read_message', 1)).toBeNull();
   expect(formatToolCount('search_messages', null)).toBeNull();
 
+  expect(toolStatusLabel('current_context', 'running')).toBe('Checking the time…');
+  expect(toolStatusLabel('current_context', 'done')).toBe('Checked the time');
+  expect(toolStatusLabel('current_context', 'failed')).toBe("Couldn't check the time");
+  expect(formatToolCount('current_context', null)).toBeNull();
+  expect(toolHumanName('current_context')).toBe('Check the time');
+
   expect(toolHumanName('semantic_search')).toBe('Search by meaning');
   expect(toolHumanName('read_attachment')).toBe('Read attachment');
   expect(toolPresentation('unknown_tool').done).toBe('Ran tool');

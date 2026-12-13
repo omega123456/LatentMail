@@ -1,3 +1,4 @@
+pub mod current_context;
 pub mod current_view;
 pub mod list_labels;
 pub mod list_tools;
@@ -453,6 +454,7 @@ impl<R: Runtime> ToolRegistry<R> {
     pub fn default_registry() -> Self {
         let mut registry = Self::empty();
         registry.register(Arc::new(list_tools::ListToolsTool));
+        registry.register(Arc::new(current_context::CurrentContextTool));
         registry.register(Arc::new(current_view::CurrentViewTool));
         registry.register(Arc::new(mailbox_overview::MailboxOverviewTool));
         registry.register(Arc::new(list_labels::ListLabelsTool));

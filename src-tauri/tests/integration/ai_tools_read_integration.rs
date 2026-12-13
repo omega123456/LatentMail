@@ -4,7 +4,7 @@ use std::{
 };
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use chrono::{Local, TimeZone, Utc};
+use chrono::{TimeZone, Utc};
 use latentmail_lib::{
     ai::{
         harness::{
@@ -411,9 +411,7 @@ async fn read_message_renders_headers_html_fallback_paging_and_triggers_body_fet
 
 pub(super) fn minimum_window_result_char_cap() -> usize {
     let system_prompt = render_system_prompt(&SystemPromptInput {
-        now: Local::now(),
         user_email: "me@example.com",
-        has_open_email: true,
         round_limit: DEFAULT_ROUND_LIMIT,
     });
     let every_tool = ToolRegistry::<tauri::test::MockRuntime>::default_registry().catalogue(true);

@@ -12,9 +12,10 @@ use latentmail_lib::{
                 TOOL_REFERENCE_TOKEN_BUDGET,
             },
             prompt::{
-                render_compaction_prompt, render_compaction_request, render_result_stub,
-                render_summary_section, render_system_prompt, render_tool_reference,
-                CompactionRequestInput, SystemPromptInput,
+                render_compaction_prompt, render_compaction_request, render_current_context,
+                render_result_stub, render_summary_section, render_system_prompt,
+                render_tool_reference, CompactionRequestInput, CurrentContextInput,
+                SystemPromptInput,
             },
             references::{extract_citations, MessageIdentity, ReferenceStore, ReferenceTable},
         },
@@ -239,6 +240,7 @@ fn build_context(
 }
 
 const BASE_TOOL_NAMES: &[&str] = &[
+    "current_context",
     "current_view",
     "list_labels",
     "list_tools",
@@ -264,13 +266,13 @@ fn registry_schemas_are_self_contained_and_catalogue_fingerprints_gate_semantic_
     let without_semantic = registry.catalogue(false);
     assert!(!without_semantic.semantic_available());
     assert_eq!(without_semantic.names(), expected_without_semantic);
-    assert_eq!(without_semantic.model_tool_names().len(), 8);
+    assert_eq!(without_semantic.model_tool_names().len(), 9);
     assert!(without_semantic.get(SEMANTIC_SEARCH_NAME).is_none());
 
     let with_semantic = registry.catalogue(true);
     assert!(with_semantic.semantic_available());
     assert_eq!(with_semantic.names(), expected_with_semantic);
-    assert_eq!(with_semantic.model_tool_names().len(), 9);
+    assert_eq!(with_semantic.model_tool_names().len(), 10);
     assert_ne!(without_semantic.fingerprint(), with_semantic.fingerprint());
     assert_eq!(
         with_semantic.diff(&without_semantic.model_tool_names()),
@@ -282,7 +284,7 @@ fn registry_schemas_are_self_contained_and_catalogue_fingerprints_gate_semantic_
     );
 
     let definitions = with_semantic.definitions();
-    assert_eq!(definitions.len(), 10);
+    assert_eq!(definitions.len(), 11);
     for definition in &definitions {
         assert!(!definition.description.is_empty());
         assert_eq!(definition.parameters["type"], "object");
@@ -576,27 +578,35 @@ fn assert_compaction_prompt_rendering() {
 
 #[test]
 fn prompts_render_every_placeholder_cleanly_and_stay_within_token_budgets() {
-    let now = Local.with_ymd_and_hms(2026, 12, 12, 14, 5, 0).unwrap();
-    let system_open = render_system_prompt(&SystemPromptInput {
-        now: now,
+    let system = render_system_prompt(&SystemPromptInput {
         user_email: "long.account.name@company-domain.example.com",
-        has_open_email: true,
         round_limit: DEFAULT_ROUND_LIMIT,
     });
-    assert!(!system_open.contains("{{"));
-    assert!(system_open.contains("Saturday, 2026-12-12, 14:05 (UTC"));
-    assert!(system_open.contains("long.account.name@company-domain.example.com"));
-    assert!(system_open.contains("The user has an email open right now."));
-    assert!(system_open.contains("at most 25 rounds"));
-    assert!(estimate_tokens(&system_open) < SYSTEM_PROMPT_TOKEN_BUDGET);
+    assert!(!system.contains("{{"));
+    assert!(system.contains("long.account.name@company-domain.example.com"));
+    assert!(system.contains("the app calls current_context for you"));
+    assert!(!system.contains("Current date and time"));
+    assert!(!system.contains("email open right now"));
+    assert!(system.contains("at most 25 rounds"));
+    assert!(estimate_tokens(&system) < SYSTEM_PROMPT_TOKEN_BUDGET);
 
-    let system_closed = render_system_prompt(&SystemPromptInput {
+    let now = Local.with_ymd_and_hms(2026, 12, 12, 14, 5, 0).unwrap();
+    let context_open = render_current_context(&CurrentContextInput {
         now: now,
-        user_email: "me@example.com",
-        has_open_email: false,
-        round_limit: DEFAULT_ROUND_LIMIT,
+        has_open_email: true,
     });
-    assert!(system_closed.contains("The user has no email open right now."));
+    let utc_offset = now.format("%:z").to_string();
+    assert_eq!(
+        context_open,
+        format!(
+            "Current date and time: Saturday, 2026-12-12, 14:05 (UTC{utc_offset})\nThe user has an email open right now. If the question could be about it, call current_view."
+        )
+    );
+    let context_closed = render_current_context(&CurrentContextInput {
+        now: now,
+        has_open_email: false,
+    });
+    assert!(context_closed.ends_with("\nThe user has no email open right now."));
 
     let tools_with_semantic = render_tool_reference(true);
     assert!(!tools_with_semantic.contains("{{"));

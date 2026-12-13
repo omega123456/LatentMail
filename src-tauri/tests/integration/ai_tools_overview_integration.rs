@@ -8,8 +8,9 @@ use latentmail_lib::{
     ai::{
         harness::references::ReferenceStore,
         tools::{
-            execute_safely, list_labels::LIST_LABELS_NAME, lookup_contacts::LOOKUP_CONTACTS_NAME,
-            mailbox_overview::MAILBOX_OVERVIEW_NAME, ToolContext, ToolOutcomeStatus, ToolRegistry,
+            current_context::CURRENT_CONTEXT_NAME, execute_safely, list_labels::LIST_LABELS_NAME,
+            lookup_contacts::LOOKUP_CONTACTS_NAME, mailbox_overview::MAILBOX_OVERVIEW_NAME,
+            ToolContext, ToolDisplay, ToolOutcomeStatus, ToolRegistry,
         },
         AiService,
     },
@@ -415,4 +416,30 @@ async fn lookup_contacts_matches_address_prefix_and_display_name_substring_order
     let wildcard = execute_safely(tool, context, wildcard_input).await;
     assert_eq!(wildcard.display.count, Some(0));
     assert!(wildcard.content.contains("from:%%"));
+}
+
+#[tokio::test]
+async fn current_context_reports_the_time_and_whether_an_email_is_open() {
+    let (_directory, _app, context) = build_context();
+    let tool = ToolRegistry::default_registry()
+        .get(CURRENT_CONTEXT_NAME)
+        .unwrap();
+    assert!(tool.parse("{\"extra\":1}").is_err());
+    let input = tool.parse("").unwrap();
+
+    let closed = execute_safely(Arc::clone(&tool), context.clone(), input.clone()).await;
+    assert_eq!(closed.status, ToolOutcomeStatus::Done);
+    assert_eq!(closed.display, ToolDisplay::default());
+    assert!(closed.content.starts_with("Current date and time: "));
+    assert!(closed.content.contains(" (UTC"));
+    assert!(closed.content.ends_with("\nThe user has no email open right now."));
+
+    let open_context = ToolContext {
+        open_thread_id: Some("thread-1".into()),
+        ..context
+    };
+    let open = execute_safely(tool, open_context, input).await;
+    assert!(open
+        .content
+        .ends_with("\nThe user has an email open right now. If the question could be about it, call current_view."));
 }

@@ -8,6 +8,8 @@ const COMPACTION_REQUEST_TEMPLATE: &str =
     include_str!("../../../prompts/assistant-compaction-request.md");
 const SUMMARY_SECTION_TEMPLATE: &str = include_str!("../../../prompts/assistant-summary-section.md");
 const RESULT_STUB_TEMPLATE: &str = include_str!("../../../prompts/assistant-result-stub.md");
+const CURRENT_CONTEXT_TEMPLATE: &str =
+    include_str!("../../../prompts/assistant-current-context.md");
 
 const OPEN_EMAIL_PRESENT: &str =
     "The user has an email open right now. If the question could be about it, call current_view.";
@@ -18,10 +20,13 @@ const SEMANTIC_RULE_UNAVAILABLE: &str =
     "7. Keyword searches found nothing: try different or fewer words.";
 
 pub struct SystemPromptInput<'a> {
-    pub now: DateTime<Local>,
     pub user_email: &'a str,
-    pub has_open_email: bool,
     pub round_limit: usize,
+}
+
+pub struct CurrentContextInput {
+    pub now: DateTime<Local>,
+    pub has_open_email: bool,
 }
 
 pub struct CompactionRequestInput<'a> {
@@ -35,15 +40,20 @@ pub fn format_current_datetime(now: DateTime<Local>) -> String {
 }
 
 pub fn render_system_prompt(input: &SystemPromptInput<'_>) -> String {
+    SYSTEM_TEMPLATE
+        .replace("{{USER_EMAIL}}", input.user_email)
+        .replace("{{ROUND_LIMIT}}", &input.round_limit.to_string())
+}
+
+pub fn render_current_context(input: &CurrentContextInput) -> String {
     let open_email = match input.has_open_email {
         true => OPEN_EMAIL_PRESENT,
         false => OPEN_EMAIL_ABSENT,
     };
-    SYSTEM_TEMPLATE
+    CURRENT_CONTEXT_TEMPLATE
+        .trim_end()
         .replace("{{CURRENT_DATETIME}}", &format_current_datetime(input.now))
-        .replace("{{USER_EMAIL}}", input.user_email)
         .replace("{{OPEN_EMAIL}}", open_email)
-        .replace("{{ROUND_LIMIT}}", &input.round_limit.to_string())
 }
 
 pub fn render_tool_reference(semantic_available: bool) -> String {

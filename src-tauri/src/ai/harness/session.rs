@@ -26,6 +26,7 @@ pub struct ConversationState {
     pub references: ReferenceStore,
     pub pinned_catalogue: Option<PinnedCatalogue>,
     pub summary: Option<String>,
+    pub system_prompt: Option<String>,
 }
 
 pub struct ConversationCommit {
@@ -33,6 +34,7 @@ pub struct ConversationCommit {
     pub transcript: Transcript,
     pub pinned_catalogue: Option<PinnedCatalogue>,
     pub summary: Option<String>,
+    pub system_prompt: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +45,7 @@ pub struct SessionSnapshot {
     pub transcript: Transcript,
     pub pinned_catalogue: Option<PinnedCatalogue>,
     pub summary: Option<String>,
+    pub system_prompt: Option<String>,
     pub reference_count: usize,
 }
 
@@ -141,6 +144,7 @@ impl SessionRegistry {
         state.conversation.transcript = commit.transcript;
         state.conversation.pinned_catalogue = commit.pinned_catalogue;
         state.conversation.summary = commit.summary;
+        state.conversation.system_prompt = Some(commit.system_prompt);
         Ok(true)
     }
 
@@ -193,6 +197,7 @@ impl SessionRegistry {
             transcript: state.conversation.transcript.clone(),
             pinned_catalogue: state.conversation.pinned_catalogue.clone(),
             summary: state.conversation.summary.clone(),
+            system_prompt: state.conversation.system_prompt.clone(),
             reference_count: reference_count,
         })
     }

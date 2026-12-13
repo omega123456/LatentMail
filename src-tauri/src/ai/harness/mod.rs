@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime};
@@ -27,7 +27,7 @@ use crate::{
             ToolDefinition,
         },
         tools::{
-            display_target_safely, execute_safely, parse_safely, search_messages::SEARCH_MESSAGES_NAME, unknown_tool_error,
+            current_context::CURRENT_CONTEXT_NAME, display_target_safely, execute_safely, parse_safely, search_messages::SEARCH_MESSAGES_NAME, unknown_tool_error,
             CanonicalInput, CatalogueDetail, Tool, ToolCatalogue, ToolContext, ToolFailure,
             ToolOutcome, ToolOutcomeStatus, ToolRegistry, LIST_TOOLS_NAME,
         },
@@ -51,7 +51,8 @@ use self::{
         wait_for_cancel, ConversationCommit, SessionBeginRequest, SessionRegistry, SessionRun,
     },
     transcript::{
-        PinnedCatalogue, ProviderMessagesInput, ToolCallRecord, ToolResultRecord, TranscriptTurn,
+        ContextReading, ExchangeStart, PinnedCatalogue, ProviderMessagesInput, ToolCallRecord,
+        ToolResultRecord, TranscriptTurn,
     },
 };
 
@@ -214,9 +215,30 @@ enum RoundStep {
     Done,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoundMode {
+    Investigate,
+    ForcedAnswer,
+    ForcedAnswerWithoutTools,
+}
+
+impl RoundMode {
+    fn offered_tools(self, definitions: &[ToolDefinition]) -> Option<&[ToolDefinition]> {
+        let offers_tools = matches!(self, Self::Investigate | Self::ForcedAnswer);
+        offers_tools.then_some(definitions)
+    }
+
+    fn phase(self) -> ModelPhase {
+        match self {
+            Self::Investigate => ModelPhase::Model,
+            Self::ForcedAnswer | Self::ForcedAnswerWithoutTools => ModelPhase::FinalAnswer,
+        }
+    }
+}
+
 struct CompactionTrigger {
     round: usize,
-    include_tools: bool,
+    mode: RoundMode,
     overflow_recovery: bool,
 }
 
@@ -244,12 +266,17 @@ struct HarnessRunner<R: Runtime> {
 
 impl<R: Runtime> HarnessRunner<R> {
     fn new(init: RunnerInit<R>, emitter: ChatEventEmitter<R>, catalogue: ToolCatalogue<R>) -> Self {
-        let base_system_prompt = render_system_prompt(&SystemPromptInput {
-            now: Local::now(),
-            user_email: &init.account_email,
-            has_open_email: init.run.open_thread_id.is_some(),
-            round_limit: init.config.limits.round_limit,
-        });
+        let base_system_prompt = init
+            .run
+            .conversation
+            .system_prompt
+            .clone()
+            .unwrap_or_else(|| {
+                render_system_prompt(&SystemPromptInput {
+                    user_email: &init.account_email,
+                    round_limit: init.config.limits.round_limit,
+                })
+            });
         let tool_definitions = catalogue.definitions();
         let tool_reference = render_tool_reference(catalogue.semantic_available());
         let fixed_overhead =
@@ -284,9 +311,11 @@ impl<R: Runtime> HarnessRunner<R> {
     }
 
     async fn run(&mut self) {
-        self.compaction_state
-            .transcript
-            .push_exchange(self.run.question.clone());
+        let context_reading = self.read_current_context().await;
+        self.compaction_state.transcript.push_exchange(ExchangeStart {
+            question: self.run.question.clone(),
+            context_reading: context_reading,
+        });
         if !self.ensure_catalogue_pinned().await {
             self.finish_stopped(0, None);
             return;
@@ -305,7 +334,7 @@ impl<R: Runtime> HarnessRunner<R> {
             self.finish_stopped(round - 1, None);
             return RoundStep::Done;
         }
-        let output = match self.run_model_round(round, true).await {
+        let output = match self.run_model_round(round, RoundMode::Investigate).await {
             ModelRoundOutcome::Completed(output) => output,
             ModelRoundOutcome::Cancelled(partial) => {
                 self.finish_stopped(round, partial);
@@ -461,7 +490,7 @@ impl<R: Runtime> HarnessRunner<R> {
             .push_turn(TranscriptTurn::UserNotice {
                 text: ROUND_LIMIT_PROMPT.to_owned(),
             });
-        match self.run_model_round(final_round, false).await {
+        match self.run_forced_answer(final_round).await {
             ModelRoundOutcome::Completed(output) if output.text.trim().is_empty() => {
                 self.finish_failed(final_round, ChatErrorKind::InvalidResponse);
             }
@@ -481,20 +510,49 @@ impl<R: Runtime> HarnessRunner<R> {
         }
     }
 
-    async fn run_model_round(&mut self, round: usize, include_tools: bool) -> ModelRoundOutcome {
+    async fn run_forced_answer(&mut self, final_round: usize) -> ModelRoundOutcome {
+        let outcome = self
+            .run_model_round(final_round, RoundMode::ForcedAnswer)
+            .await;
+        if !called_tools_anyway(&outcome) {
+            return outcome;
+        }
+        tracing::debug!(
+            target: "ai",
+            "model called tools in the forced answer on round {final_round}; asking again without tools"
+        );
+        self.run_model_round(final_round, RoundMode::ForcedAnswerWithoutTools)
+            .await
+    }
+
+    async fn read_current_context(&self) -> Option<ContextReading> {
+        let tool = self.catalogue.get(CURRENT_CONTEXT_NAME)?;
+        let context = self.build_tool_context(usize::MAX);
+        let input = CanonicalInput::from_value(json!({}));
+        let outcome = execute_safely(tool, context, input).await;
+        if outcome.status != ToolOutcomeStatus::Done {
+            return None;
+        }
+        Some(ContextReading {
+            call_id: format!("call-current-context-{}", self.run.request_id),
+            content: outcome.content,
+        })
+    }
+
+    async fn run_model_round(&mut self, round: usize, mode: RoundMode) -> ModelRoundOutcome {
         let preflight = CompactionTrigger {
             round: round,
-            include_tools: include_tools,
+            mode: mode,
             overflow_recovery: false,
         };
         if let Some(early) = self.ensure_compacted(preflight).await {
             return early;
         }
-        match self.stream_single_round(round, include_tools).await {
+        match self.stream_single_round(round, mode).await {
             StreamAttempt::Completed(output) => ModelRoundOutcome::Completed(output),
             StreamAttempt::Cancelled(partial) => ModelRoundOutcome::Cancelled(partial),
             StreamAttempt::Failed(ProviderError::ContextExceeded) => {
-                self.retry_after_overflow(round, include_tools).await
+                self.retry_after_overflow(round, mode).await
             }
             StreamAttempt::Failed(error) => {
                 tracing::warn!(target: "ai", "provider error on round {round}: {error}");
@@ -503,20 +561,16 @@ impl<R: Runtime> HarnessRunner<R> {
         }
     }
 
-    async fn retry_after_overflow(
-        &mut self,
-        round: usize,
-        include_tools: bool,
-    ) -> ModelRoundOutcome {
+    async fn retry_after_overflow(&mut self, round: usize, mode: RoundMode) -> ModelRoundOutcome {
         let recovery = CompactionTrigger {
             round: round,
-            include_tools: include_tools,
+            mode: mode,
             overflow_recovery: true,
         };
         if let Some(early) = self.ensure_compacted(recovery).await {
             return early;
         }
-        match self.stream_single_round(round, include_tools).await {
+        match self.stream_single_round(round, mode).await {
             StreamAttempt::Completed(output) => ModelRoundOutcome::Completed(output),
             StreamAttempt::Cancelled(partial) => ModelRoundOutcome::Cancelled(partial),
             StreamAttempt::Failed(error) => {
@@ -543,10 +597,7 @@ impl<R: Runtime> HarnessRunner<R> {
     }
 
     async fn run_compaction(&mut self, trigger: CompactionTrigger) -> CompactionOutcome {
-        let tools = match trigger.include_tools {
-            true => Some(self.tool_definitions.as_slice()),
-            false => None,
-        };
+        let tools = trigger.mode.offered_tools(&self.tool_definitions);
         let context = CompactionContext {
             provider: &self.provider,
             model: &self.chat_model,
@@ -568,12 +619,9 @@ impl<R: Runtime> HarnessRunner<R> {
         }
     }
 
-    async fn stream_single_round(&self, round: usize, include_tools: bool) -> StreamAttempt {
+    async fn stream_single_round(&self, round: usize, mode: RoundMode) -> StreamAttempt {
         let messages = self.provider_messages();
-        let tools = match include_tools {
-            true => Some(self.tool_definitions.as_slice()),
-            false => None,
-        };
+        let tools = mode.offered_tools(&self.tool_definitions);
         let estimated_input_tokens = budget::estimate_request_tokens(&messages, tools);
         let partial_text = Arc::new(Mutex::new(String::new()));
         let mut tracker = self.new_delta_tracker(round, Arc::clone(&partial_text));
@@ -588,10 +636,7 @@ impl<R: Runtime> HarnessRunner<R> {
         };
         let stream_future = async {
             let mut on_delta = |delta: RoundDelta<'_>| tracker.on_delta(delta);
-            let phase = match include_tools {
-                true => ModelPhase::Model,
-                false => ModelPhase::FinalAnswer,
-            };
+            let phase = mode.phase();
             self.emitter.emit(ChatEventPayload::ModelWaiting { round, phase });
             let result = self.provider.stream_round(request, &mut on_delta).await;
             (result, tracker)
@@ -809,6 +854,7 @@ impl<R: Runtime> HarnessRunner<R> {
             transcript: self.compaction_state.transcript.clone(),
             pinned_catalogue: self.pinned_catalogue.clone(),
             summary: self.compaction_state.summary.clone(),
+            system_prompt: self.base_system_prompt.clone(),
         };
         if let Err(error) = self.service.session().commit_conversation(commit) {
             tracing::warn!(target: "ai", "failed to commit session state: {error}");
@@ -1038,6 +1084,10 @@ enum ModelRoundOutcome {
     Completed(RoundOutput),
     Cancelled(Option<String>),
     Failed(ChatErrorKind),
+}
+
+fn called_tools_anyway(outcome: &ModelRoundOutcome) -> bool {
+    matches!(outcome, ModelRoundOutcome::Completed(output) if !output.tool_calls.is_empty())
 }
 
 enum StreamAttempt {

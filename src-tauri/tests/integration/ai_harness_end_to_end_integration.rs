@@ -439,12 +439,12 @@ async fn fresh_account_can_search_without_semantic_tools() {
     let events = mailbox.ask("Find an attached bill").await;
     let terminal = assert_calls(&events, &["list_tools", "search_messages"]);
     assert_answer(terminal, reply, vec![source(1, november())]);
-    assert_eq!(events[2]["count"], 8);
+    assert_eq!(events[2]["count"], 9);
     assert!(!events[2]["catalogue"]["toolNames"]
         .to_string()
         .contains("semantic_search"));
     for request in mailbox.requests.lock().unwrap().iter() {
-        assert_eq!(request["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(request["tools"].as_array().unwrap().len(), 10);
         assert!(!request["tools"].to_string().contains("semantic_search"));
         assert!(!request["messages"][3]["content"]
             .as_str()

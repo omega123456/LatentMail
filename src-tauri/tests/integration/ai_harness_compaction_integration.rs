@@ -371,7 +371,7 @@ fn seed_large_earlier_conversation(service: &AiService, chunk_chars: usize) -> S
         })
         .unwrap();
     let mut transcript = Transcript::new();
-    transcript.push_exchange("How much was my November bill?".into());
+    transcript.push_exchange(crate::support::question_only("How much was my November bill?"));
     transcript.push_turn(TranscriptTurn::ToolRound {
         interim_text: None,
         calls: vec![ToolCallRecord {
@@ -405,6 +405,7 @@ fn seed_large_earlier_conversation(service: &AiService, chunk_chars: usize) -> S
                 model_tool_names: vec!["bulk_fake".into()],
             }),
             summary: None,
+            system_prompt: "SYSTEM".into(),
         })
         .unwrap();
     service.session().retire(&run.request_id).unwrap();
@@ -554,6 +555,7 @@ fn inflate_current_session(service: &AiService, latest_request_id: &str) {
             transcript: inflated,
             pinned_catalogue: snapshot.pinned_catalogue,
             summary: snapshot.summary,
+            system_prompt: snapshot.system_prompt.unwrap(),
         })
         .unwrap();
 }
@@ -858,7 +860,7 @@ async fn terminal_compaction_failure_emits_failed_mode_then_context_exceeded_don
     let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
     let direct = DirectCompaction::new(&fixture, &server, 200);
     let mut transcript = Transcript::new();
-    transcript.push_exchange("q".repeat(1_500));
+    transcript.push_exchange(crate::support::question_only("q".repeat(1_500)));
     let mut state = CompactionState {
         transcript: transcript,
         summary: None,
@@ -875,7 +877,7 @@ async fn terminal_compaction_failure_emits_failed_mode_then_context_exceeded_don
 
 fn forced_answer_state() -> CompactionState {
     let mut transcript = Transcript::new();
-    transcript.push_exchange("Forced question".into());
+    transcript.push_exchange(crate::support::question_only("Forced question"));
     transcript.push_turn(seeded_tool_round(SeededResult {
         tag: "older",
         marker: "OLDER-ROUND",
@@ -955,7 +957,7 @@ async fn forced_answer_compaction_keeps_the_last_tool_round_through_summary_and_
 
 fn ordinary_overflow_state(latest_filler_chars: usize) -> CompactionState {
     let mut transcript = Transcript::new();
-    transcript.push_exchange("Ordinary question".into());
+    transcript.push_exchange(crate::support::question_only("Ordinary question"));
     transcript.push_turn(seeded_tool_round(SeededResult {
         tag: "first",
         marker: "FIRST-ROUND",
@@ -1028,7 +1030,7 @@ async fn ordinary_overflow_fallback_stubs_older_rounds_and_never_the_newest_roun
 
 fn earlier_exchange(question: &str, result: SeededResult<'_>) -> Transcript {
     let mut transcript = Transcript::new();
-    transcript.push_exchange(question.into());
+    transcript.push_exchange(crate::support::question_only(question));
     transcript.push_turn(seeded_tool_round(result));
     transcript.push_turn(TranscriptTurn::AssistantText {
         text: format!("Answered {question}"),
@@ -1038,7 +1040,7 @@ fn earlier_exchange(question: &str, result: SeededResult<'_>) -> Transcript {
 
 fn append_exchanges(target: &mut Transcript, source: Transcript) {
     for exchange in source.exchanges() {
-        target.push_exchange(exchange.question.clone());
+        target.push_exchange(crate::support::question_only(exchange.question.clone()));
         for turn in &exchange.turns {
             target.push_turn(turn.clone());
         }
@@ -1078,7 +1080,7 @@ async fn summary_request_shrinks_to_the_oldest_exchanges_that_fit_the_window() {
             },
         ),
     );
-    transcript.push_exchange("Current question".into());
+    transcript.push_exchange(crate::support::question_only("Current question"));
     let mut state = CompactionState {
         transcript: transcript,
         summary: None,
@@ -1126,7 +1128,7 @@ async fn oversized_summary_request_is_never_sent_and_falls_back_mechanically() {
             reference: 1,
         },
     );
-    transcript.push_exchange("Current question".into());
+    transcript.push_exchange(crate::support::question_only("Current question"));
     let mut state = CompactionState {
         transcript: transcript,
         summary: None,

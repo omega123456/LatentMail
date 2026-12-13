@@ -14,14 +14,15 @@ use latentmail_lib::{
             session::{ConversationCommit, SessionBeginRequest},
             start_with,
             transcript::{
-                PinnedCatalogue, ProviderMessagesInput, ToolCallRecord, ToolResultRecord,
-                Transcript, TranscriptTurn,
+                ContextReading, ExchangeStart, PinnedCatalogue, ProviderMessagesInput,
+                ToolCallRecord, ToolResultRecord, Transcript, TranscriptTurn,
             },
             HarnessConfig, StartRunInput,
         },
         tools::{
-            parse_json_args, tool_schema, CanonicalInput, Tool, ToolContext, ToolDisplay,
-            ToolFuture, ToolOutcome, ToolRegistry, LIST_TOOLS_NAME, SEMANTIC_SEARCH_NAME,
+            current_context::CURRENT_CONTEXT_NAME, parse_json_args, tool_schema, CanonicalInput,
+            Tool, ToolContext, ToolDisplay, ToolFailure, ToolFuture, ToolOutcome, ToolRegistry,
+            LIST_TOOLS_NAME, SEMANTIC_SEARCH_NAME,
         },
         AiService, BaseUrlUpdate, ChatModelUpdate, EnabledUpdate, IndexState, ThinkingUpdate,
     },
@@ -103,6 +104,35 @@ impl<R: Runtime> Tool<R> for FakeSemanticTool {
                 },
             )
         })
+    }
+}
+
+struct UnavailableContextTool;
+
+impl<R: Runtime> Tool<R> for UnavailableContextTool {
+    fn name(&self) -> &'static str {
+        CURRENT_CONTEXT_NAME
+    }
+
+    fn description(&self) -> &'static str {
+        "Fake context tool that always fails."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        tool_schema::<EchoArgs>()
+    }
+
+    fn parse(&self, raw_arguments: &str) -> Result<CanonicalInput, String> {
+        let parsed: EchoArgs = parse_json_args(CURRENT_CONTEXT_NAME, raw_arguments, "{}")?;
+        CanonicalInput::from_serializable(&parsed)
+    }
+
+    fn display_target(&self, _input: &CanonicalInput, _context: &ToolContext<R>) -> Option<String> {
+        None
+    }
+
+    fn execute<'a>(&'a self, _context: &'a ToolContext<R>, _input: &'a CanonicalInput) -> ToolFuture<'a> {
+        Box::pin(async { ToolOutcome::failed(ToolFailure::public("Clock unavailable"), None) })
     }
 }
 
@@ -345,7 +375,7 @@ fn seed_session_state(service: &AiService) -> String {
         })
         .unwrap();
     let mut transcript = Transcript::new();
-    transcript.push_exchange("Q1".into());
+    transcript.push_exchange(crate::support::question_only("Q1"));
     transcript.push_turn(TranscriptTurn::AssistantText {
         text: "A1 [1]".into(),
     });
@@ -360,6 +390,7 @@ fn seed_session_state(service: &AiService) -> String {
                 model_tool_names: vec![],
             }),
             summary: Some("earlier".into()),
+            system_prompt: "SYSTEM".into(),
         })
         .unwrap());
     assert!(registry.retire(&first.request_id).unwrap());
@@ -379,6 +410,7 @@ fn session_registry_resets_conversation_on_new_session_account_switch_and_remova
     assert_eq!(snapshot.transcript.exchange_count(), 1);
     assert!(snapshot.pinned_catalogue.is_some());
     assert_eq!(snapshot.summary.as_deref(), Some("earlier"));
+    assert_eq!(snapshot.system_prompt.as_deref(), Some("SYSTEM"));
 
     let new_chat = registry
         .begin(SessionBeginRequest {
@@ -391,6 +423,7 @@ fn session_registry_resets_conversation_on_new_session_account_switch_and_remova
     assert!(new_chat.conversation.transcript.exchanges().is_empty());
     assert!(new_chat.conversation.pinned_catalogue.is_none());
     assert!(new_chat.conversation.summary.is_none());
+    assert!(new_chat.conversation.system_prompt.is_none());
     assert!(new_chat.conversation.references.is_empty().unwrap());
     assert!(!registry
         .commit_conversation(ConversationCommit {
@@ -398,6 +431,7 @@ fn session_registry_resets_conversation_on_new_session_account_switch_and_remova
             transcript: Transcript::new(),
             pinned_catalogue: None,
             summary: None,
+            system_prompt: "SYSTEM".into(),
         })
         .unwrap());
 
@@ -410,6 +444,7 @@ fn session_registry_resets_conversation_on_new_session_account_switch_and_remova
     assert!(cleared.account_id.is_empty());
     assert!(!cleared.has_active);
     assert_eq!(cleared.reference_count, 0);
+    assert!(cleared.system_prompt.is_none());
 }
 
 fn begin_in_first_session(service: &AiService, question: &str) -> String {
@@ -427,7 +462,7 @@ fn begin_in_first_session(service: &AiService, question: &str) -> String {
 
 fn single_answer_transcript(question: &str, answer: &str) -> Transcript {
     let mut transcript = Transcript::new();
-    transcript.push_exchange(question.into());
+    transcript.push_exchange(crate::support::question_only(question));
     transcript.push_turn(TranscriptTurn::AssistantText {
         text: answer.into(),
     });
@@ -442,6 +477,7 @@ fn commit_transcript(service: &AiService, request_id: &str, transcript: Transcri
             transcript: transcript,
             pinned_catalogue: None,
             summary: None,
+            system_prompt: "SYSTEM".into(),
         })
         .unwrap()
 }
@@ -492,7 +528,7 @@ fn a_cancelled_request_commits_until_a_newer_request_begins_and_never_after() {
 
 fn sample_two_exchange_transcript() -> Transcript {
     let mut transcript = Transcript::new();
-    transcript.push_exchange("First question".into());
+    transcript.push_exchange(crate::support::question_only("First question"));
     transcript.push_turn(TranscriptTurn::ToolRound {
         interim_text: Some("Checking bills".into()),
         calls: vec![ToolCallRecord {
@@ -514,8 +550,55 @@ fn sample_two_exchange_transcript() -> Transcript {
     transcript.push_turn(TranscriptTurn::AssistantText {
         text: "Answer 1 [1]".into(),
     });
-    transcript.push_exchange("Second question".into());
+    transcript.push_exchange(crate::support::question_only("Second question"));
     transcript
+}
+
+#[test]
+fn a_context_reading_follows_the_question_and_the_pinned_catalogue() {
+    let mut transcript = Transcript::new();
+    transcript.push_exchange(ExchangeStart {
+        question: "What came in today?".into(),
+        context_reading: Some(ContextReading {
+            call_id: "ctx-1".into(),
+            content: "Current date and time: today".into(),
+        }),
+    });
+    let pinned = PinnedCatalogue {
+        fingerprint: "fp".into(),
+        call_id: "call_list_0".into(),
+        result_text: "TOOL REF".into(),
+        model_tool_names: vec!["search_messages".into()],
+    };
+    let rendered = transcript.to_provider_messages(ProviderMessagesInput {
+        base_system_prompt: "SYSTEM",
+        summary: None,
+        pinned: Some(&pinned),
+    });
+    let messages = rendered.as_array().unwrap();
+    assert_eq!(messages.len(), 6);
+    assert_eq!(messages[3]["content"], "TOOL REF");
+    assert_eq!(
+        messages[4],
+        json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{
+                "id": "ctx-1",
+                "type": "function",
+                "function": {"name": CURRENT_CONTEXT_NAME, "arguments": "{}"},
+            }],
+        })
+    );
+    assert_eq!(
+        messages[5],
+        json!({"role": "tool", "tool_call_id": "ctx-1", "content": "Current date and time: today"})
+    );
+    assert_eq!(transcript.message_count(), 3);
+
+    transcript.push_exchange(crate::support::question_only("And yesterday?"));
+    let labelled = transcript.render_earlier_exchanges_labelled(None, 1).unwrap();
+    assert!(labelled.contains("USER:\nWhat came in today?\n\nTOOL RESULT (current_context):\nCurrent date and time: today"));
 }
 
 #[test]
@@ -581,6 +664,18 @@ fn transcript_anchors_pinned_list_tools_after_first_retained_user_and_stubs_olde
     assert_eq!(after_array[3]["role"], "tool");
 }
 
+const MODEL_TOOLS_WITHOUT_SEMANTIC: [&str; 9] = [
+    "current_context",
+    "current_view",
+    "list_labels",
+    "lookup_contacts",
+    "mailbox_overview",
+    "read_attachment",
+    "read_message",
+    "read_thread",
+    "search_messages",
+];
+
 fn catalogue_results(events: &[Value]) -> Vec<&Value> {
     events
         .iter()
@@ -616,20 +711,8 @@ async fn list_tools_runs_on_first_question_skips_when_unchanged_and_reruns_on_fi
     let q1_list = catalogue_results(&after_q1);
     assert_eq!(q1_list.len(), 1);
     assert_eq!(q1_list[0]["catalogue"]["firstRun"], true);
-    assert_eq!(q1_list[0]["count"], 8);
-    assert_eq!(
-        q1_list[0]["catalogue"]["toolNames"],
-        json!([
-            "current_view",
-            "list_labels",
-            "lookup_contacts",
-            "mailbox_overview",
-            "read_attachment",
-            "read_message",
-            "read_thread",
-            "search_messages"
-        ])
-    );
+    assert_eq!(q1_list[0]["count"], MODEL_TOOLS_WITHOUT_SEMANTIC.len());
+    assert_eq!(q1_list[0]["catalogue"]["toolNames"], json!(MODEL_TOOLS_WITHOUT_SEMANTIC));
 
     run_question(&fixture, &registry, "Q2").await;
     let after_q2 = wait_for_done_count(&fixture.events, 2).await;
@@ -725,10 +808,27 @@ async fn follow_up_carries_interim_text_and_tool_results_never_thinking_and_refu
     }));
 }
 
+struct Question<'a> {
+    text: &'a str,
+    open_thread_id: Option<&'a str>,
+}
+
 async fn run_question(
     fixture: &SessionFixture,
     registry: &ToolRegistry<tauri::test::MockRuntime>,
     question: &str,
+) {
+    let closed_email_question = Question {
+        text: question,
+        open_thread_id: None,
+    };
+    ask(fixture, registry, closed_email_question).await;
+}
+
+async fn ask(
+    fixture: &SessionFixture,
+    registry: &ToolRegistry<tauri::test::MockRuntime>,
+    question: Question<'_>,
 ) {
     start_with(
         StartRunInput {
@@ -738,8 +838,8 @@ async fn run_question(
             request: SessionBeginRequest {
                 account_id: "acc-1",
                 session_id: "sess-1",
-                question: question,
-                open_thread_id: None,
+                question: question.text,
+                open_thread_id: question.open_thread_id,
             },
         },
         HarnessConfig {
@@ -749,4 +849,136 @@ async fn run_question(
     )
     .await
     .unwrap();
+}
+
+async fn two_answered_questions(open_thread_on_follow_up: Option<&str>) -> Vec<Value> {
+    let server = MockServer::start().await;
+    let captured: Arc<Mutex<Vec<Value>>> = Arc::default();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(SequenceResponder {
+            counter: AtomicUsize::new(0),
+            bodies: vec![sse_text_response("Answer 1"), sse_text_response("Answer 2")],
+            captured: Arc::clone(&captured),
+        })
+        .mount(&server)
+        .await;
+    let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
+    let registry = ToolRegistry::<tauri::test::MockRuntime>::default_registry();
+    run_question(&fixture, &registry, "Q1").await;
+    wait_for_done_count(&fixture.events, 1).await;
+    let follow_up = Question {
+        text: "Q2",
+        open_thread_id: open_thread_on_follow_up,
+    };
+    ask(&fixture, &registry, follow_up).await;
+    wait_for_done_count(&fixture.events, 2).await;
+    captured.lock().unwrap().clone()
+}
+
+fn request_messages(request: &Value) -> &[Value] {
+    request["messages"].as_array().unwrap()
+}
+
+fn context_call_name(message: &Value) -> &str {
+    message["tool_calls"][0]["function"]["name"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn a_follow_up_question_extends_the_previous_request_byte_for_byte() {
+    let requests = two_answered_questions(Some("thread-open")).await;
+    assert_eq!(requests.len(), 2);
+    let first = request_messages(&requests[0]);
+    let follow_up = request_messages(&requests[1]);
+
+    assert_eq!(first.len(), 6);
+    assert_eq!(follow_up[..first.len()], *first);
+    assert_eq!(requests[1]["tools"], requests[0]["tools"]);
+    assert!(!first[0]["content"].as_str().unwrap().contains("Current date and time"));
+
+    assert_eq!(first[1]["content"], "Q1");
+    assert_eq!(context_call_name(&first[2]), LIST_TOOLS_NAME);
+    assert_eq!(context_call_name(&first[4]), CURRENT_CONTEXT_NAME);
+    let first_reading = first[5]["content"].as_str().unwrap();
+    assert!(first_reading.starts_with("Current date and time: "));
+    assert!(first_reading.ends_with("The user has no email open right now."));
+
+    assert_eq!(follow_up[6], json!({"role": "assistant", "content": "Answer 1"}));
+    assert_eq!(follow_up[7]["content"], "Q2");
+    assert_eq!(context_call_name(&follow_up[8]), CURRENT_CONTEXT_NAME);
+    assert_eq!(follow_up[9]["tool_call_id"], follow_up[8]["tool_calls"][0]["id"]);
+    assert_ne!(follow_up[9]["tool_call_id"], first[5]["tool_call_id"]);
+    assert!(follow_up[9]["content"]
+        .as_str()
+        .unwrap()
+        .contains("The user has an email open right now."));
+}
+
+#[tokio::test]
+async fn a_follow_up_question_reuses_the_system_prompt_committed_by_the_chat() {
+    let server = MockServer::start().await;
+    let captured: Arc<Mutex<Vec<Value>>> = Arc::default();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(SequenceResponder {
+            counter: AtomicUsize::new(0),
+            bodies: vec![sse_text_response("Answer 1"), sse_text_response("Answer 2")],
+            captured: Arc::clone(&captured),
+        })
+        .mount(&server)
+        .await;
+    let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
+    let registry = ToolRegistry::<tauri::test::MockRuntime>::default_registry();
+    run_question(&fixture, &registry, "Q1").await;
+    let after_q1 = wait_for_done_count(&fixture.events, 1).await;
+
+    let snapshot = fixture.service.session().snapshot().unwrap();
+    let first_system = captured.lock().unwrap()[0]["messages"][0]["content"].clone();
+    assert_eq!(snapshot.system_prompt.as_deref(), first_system.as_str());
+
+    let frozen = "FROZEN SYSTEM PROMPT";
+    let latest_request_id = after_q1.last().unwrap()["requestId"].as_str().unwrap().to_owned();
+    assert!(fixture
+        .service
+        .session()
+        .commit_conversation(ConversationCommit {
+            request_id: latest_request_id,
+            transcript: snapshot.transcript,
+            pinned_catalogue: snapshot.pinned_catalogue,
+            summary: snapshot.summary,
+            system_prompt: frozen.to_owned(),
+        })
+        .unwrap());
+
+    run_question(&fixture, &registry, "Q2").await;
+    wait_for_done_count(&fixture.events, 2).await;
+    let follow_up = captured.lock().unwrap()[1].clone();
+    assert_eq!(follow_up["messages"][0]["content"], frozen);
+}
+
+#[tokio::test]
+async fn a_failed_context_reading_is_left_out_of_the_request() {
+    let server = MockServer::start().await;
+    let captured: Arc<Mutex<Vec<Value>>> = Arc::default();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(SequenceResponder {
+            counter: AtomicUsize::new(0),
+            bodies: vec![sse_text_response("Answer 1")],
+            captured: Arc::clone(&captured),
+        })
+        .mount(&server)
+        .await;
+    let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
+    let registry = ToolRegistry::<tauri::test::MockRuntime>::default_registry()
+        .with_tool(Arc::new(UnavailableContextTool));
+    run_question(&fixture, &registry, "Q1").await;
+    wait_for_done_count(&fixture.events, 1).await;
+
+    let request = captured.lock().unwrap()[0].clone();
+    let messages = request_messages(&request);
+    assert_eq!(messages.len(), 4);
+    assert_eq!(context_call_name(&messages[2]), LIST_TOOLS_NAME);
+    let snapshot = fixture.service.session().snapshot().unwrap();
+    assert!(snapshot.transcript.exchanges()[0].context_reading.is_none());
 }
