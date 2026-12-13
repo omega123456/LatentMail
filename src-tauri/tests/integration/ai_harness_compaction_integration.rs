@@ -333,6 +333,7 @@ async fn start_bulk_question(
         StartRunInput {
             app: fixture.app.handle().clone(),
             service: &fixture.service,
+            thinking_override: None,
             request: SessionBeginRequest {
                 account_id: "acc-1",
                 session_id: "sess-1",
@@ -482,6 +483,10 @@ async fn earlier_questions_compaction_summarises_strips_unknown_refs_and_folds_e
     let second_request = start_bulk_question(&fixture, &registry, "Remind me what I paid?").await;
     let after_q2 = wait_for_done(&fixture.events, 1).await;
     assert_first_earlier_compaction(&after_q2, &captured);
+    let readings = after_q2
+        .iter()
+        .filter(|event| event["kind"] == "contextUsage");
+    assert_eq!(readings.count(), 1);
 
     inflate_current_session(&fixture.service, &second_request);
     start_bulk_question(&fixture, &registry, "Third question").await;

@@ -734,6 +734,7 @@ async fn run_question(
         StartRunInput {
             app: fixture.app.handle().clone(),
             service: &fixture.service,
+            thinking_override: None,
             request: SessionBeginRequest {
                 account_id: "acc-1",
                 session_id: "sess-1",

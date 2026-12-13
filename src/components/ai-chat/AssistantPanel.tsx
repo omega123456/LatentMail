@@ -220,7 +220,9 @@ export function AssistantPanel({
         onRetry={retry}
         onOpenAiSettings={() => onOpenAiSettings()}
       />
-      {available && <AssistantComposer inputRef={prompt} />}
+      {available && config && (
+        <AssistantComposer inputRef={prompt} defaultThinking={config.thinkingEnabled} />
+      )}
     </section>
   );
 }

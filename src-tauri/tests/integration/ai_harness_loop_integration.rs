@@ -10,13 +10,14 @@ use latentmail_lib::{
     ai::{
         commands::{self, StartAiChatPayload},
         harness::{
-            budget::HarnessLimits,
+            budget::{estimate_tokens, reply_reserve_tokens, HarnessLimits},
             references::MessageIdentity,
             session::{ConversationCommit, SessionBeginRequest},
             start_with,
             transcript::{Transcript, TranscriptTurn},
             HarnessConfig, StartRunInput,
         },
+        provider::ThinkingMode,
         tools::{
             parse_json_args, tool_schema, CanonicalInput, Tool, ToolContext, ToolDisplay,
             ToolFuture, ToolOutcome, ToolRegistry,
@@ -478,6 +479,7 @@ async fn native_multi_round_emits_ordered_events_sorted_cited_sources_and_capped
                 question: "Check alpha and beta",
                 open_thread_id: Some("open-thr"),
             },
+            thinking_override: None,
         },
         HarnessConfig {
             registry: registry,
@@ -558,6 +560,7 @@ async fn text_fallback_tool_calls_execute_replay_natively_and_hide_tags() {
                 question: "Check gamma",
                 open_thread_id: None,
             },
+            thinking_override: None,
         },
         HarnessConfig {
             registry: registry,
@@ -619,6 +622,7 @@ async fn round_limit_runs_final_round_tools_then_forces_answer_now_without_tools
                 question: "Keep looking",
                 open_thread_id: None,
             },
+            thinking_override: None,
         },
         HarnessConfig {
             registry: registry,
@@ -632,6 +636,7 @@ async fn round_limit_runs_final_round_tools_then_forces_answer_now_without_tools
     assert_eq!(executions.load(Ordering::SeqCst), 2);
     let done = events.last().unwrap();
     assert_eq!(done["outcome"], "roundLimit");
+    assert_estimates_match_requests(&events, &captured.lock().unwrap());
     assert_eq!(done["finalRound"], 3);
     let sources = events
         .iter()
@@ -822,6 +827,7 @@ async fn same_round_duplicates_run_later_repeats_are_refused_and_followup_reruns
                     question: question,
                     open_thread_id: None,
                 },
+                thinking_override: None,
             },
             HarnessConfig {
                 registry: registry.clone(),
@@ -996,6 +1002,7 @@ async fn tool_timeout_drops_pending_lookup_emits_failed_row_and_continues() {
                 question: "Slow tool",
                 open_thread_id: None,
             },
+            thinking_override: None,
         },
         HarnessConfig {
             registry: registry,
@@ -1056,6 +1063,7 @@ async fn thinking_on_emits_single_no_thinking_returned_event_only_for_round_one(
                 question: "No reasoning model",
                 open_thread_id: None,
             },
+            thinking_override: None,
         },
         HarnessConfig {
             registry: registry,
@@ -1128,6 +1136,7 @@ async fn stop_mid_stream_keeps_the_partial_text_in_events_and_transcript_without
 
     let events = wait_for_done(&fixture.events, 1).await;
     assert_eq!(streamed_text(&events), PARTIAL_ANSWER);
+    assert!(context_readings(&events).is_empty());
     assert_eq!(events.last().unwrap()["outcome"], "stopped");
     assert_eq!(events.last().unwrap()["finalRound"], 1);
     assert!(!events.iter().any(|item| item["kind"] == "sources"));
@@ -1205,6 +1214,7 @@ async fn start_cancel_run(
                 question: question,
                 open_thread_id: None,
             },
+            thinking_override: None,
         },
         HarnessConfig {
             registry: registry.clone(),
@@ -1213,6 +1223,122 @@ async fn start_cancel_run(
     )
     .await
     .unwrap()
+}
+
+const CHAT_WINDOW: usize = 32_768;
+
+fn context_readings(events: &[Value]) -> Vec<&Value> {
+    events
+        .iter()
+        .filter(|event| event["kind"] == "contextUsage")
+        .collect()
+}
+
+fn assert_estimates_match_requests(events: &[Value], requests: &[Value]) {
+    let readings = context_readings(events);
+    assert_eq!(readings.len(), requests.len());
+    for (reading, request) in readings.iter().zip(requests) {
+        let messages = estimate_tokens(&request["messages"].to_string());
+        let tools = request
+            .get("tools")
+            .map_or(0, |definitions| estimate_tokens(&definitions.to_string()));
+        assert_eq!(reading["inputTokens"], messages + tools);
+        assert_eq!(reading["contextWindowTokens"], CHAT_WINDOW);
+        assert_eq!(reading["estimated"], true);
+    }
+}
+
+async fn ask_with_override(fixture: &LoopFixture, thinking_override: Option<bool>) -> String {
+    commands::start_ai_chat(
+        AppServices::new(fixture.app.handle()),
+        CommandPayload(StartAiChatPayload {
+            account_id: "acc-1".into(),
+            session_id: "sess-1".into(),
+            question: "Latest bill?".into(),
+            open_thread_id: None,
+            thinking_override: thinking_override,
+        }),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn thinking_override_controls_routing_and_reserve_without_changing_the_default() {
+    let server = MockServer::start().await;
+    let captured = mount_script(&server, vec![sse_response(&sse_text("Answer")); 3]).await;
+    let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
+    ask_with_override(&fixture, Some(true)).await;
+    wait_for_done(&fixture.events, 1).await;
+    fixture
+        .service
+        .set_thinking(
+            fixture.app.handle(),
+            ThinkingUpdate {
+                account_id: "acc-1".into(),
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+    ask_with_override(&fixture, Some(false)).await;
+    wait_for_done(&fixture.events, 2).await;
+    ask_with_override(&fixture, None).await;
+    wait_for_done(&fixture.events, 3).await;
+
+    let requests = captured.lock().unwrap();
+    let expected = [ThinkingMode::On, ThinkingMode::Off, ThinkingMode::On];
+    assert_eq!(requests.len(), expected.len());
+    for (request, mode) in requests.iter().zip(expected) {
+        assert_eq!(
+            request["max_tokens"],
+            reply_reserve_tokens(CHAT_WINDOW, mode)
+        );
+        assert_eq!(
+            request.get("reasoning_effort").is_none(),
+            mode == ThinkingMode::On
+        );
+        assert!(request.get("stream_options").is_none());
+    }
+}
+
+#[tokio::test]
+async fn usage_only_frame_reports_the_prompt_count_with_chat_identity_before_done() {
+    const PROMPT_TOKENS: usize = 1234;
+    let server = MockServer::start().await;
+    let answer = sse_chunk(json!({"content": "Answer"}), Some("stop"));
+    let usage = json!({"choices": [], "usage": {"prompt_tokens": PROMPT_TOKENS}});
+    let stream = format!("{answer}data: {usage}\n\ndata: [DONE]\n\n");
+    mount_script(&server, vec![sse_response(&stream)]).await;
+    let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
+    let request_id = ask_with_override(&fixture, None).await;
+    let events = wait_for_done(&fixture.events, 1).await;
+    assert_eq!(events.last().unwrap()["kind"], "done");
+    let expected = json!({
+        "requestId": request_id,
+        "sessionId": "sess-1",
+        "accountId": "acc-1",
+        "kind": "contextUsage",
+        "inputTokens": PROMPT_TOKENS,
+        "contextWindowTokens": CHAT_WINDOW,
+        "estimated": false,
+    });
+    assert_eq!(context_readings(&events), [&expected]);
+}
+
+#[tokio::test]
+async fn malformed_and_zero_usage_leave_the_answer_and_estimate_intact() {
+    let server = MockServer::start().await;
+    let malformed = json!({"usage": {"prompt_tokens": "bad"}});
+    let zero = json!({"usage": {"prompt_tokens": 0}});
+    let answer = sse_text("Answer");
+    let stream = format!("data: {malformed}\n\ndata: {zero}\n\n{answer}");
+    let captured = mount_script(&server, vec![sse_response(&stream)]).await;
+    let fixture = build_fixture(&format!("{}/v1", server.uri())).await;
+    ask_with_override(&fixture, None).await;
+    let events = wait_for_done(&fixture.events, 1).await;
+    assert_eq!(streamed_text(&events), "Answer");
+    assert_estimates_match_requests(&events, &captured.lock().unwrap());
 }
 
 #[tokio::test]
@@ -1250,6 +1376,7 @@ async fn provider_errors_and_start_ai_chat_command_map_outcomes_cleanly() {
                 session_id: "sess-1".into(),
                 question: question.into(),
                 open_thread_id: Some("thr-cmd".into()),
+                thinking_override: None,
             }),
         )
         .await
@@ -1265,6 +1392,7 @@ async fn provider_errors_and_start_ai_chat_command_map_outcomes_cleanly() {
     let events = fixture.events.lock().unwrap().clone();
     let dones: Vec<&Value> = events.iter().filter(|item| item["kind"] == "done").collect();
     assert_eq!(dones.len(), 3);
+    assert_eq!(context_readings(&events).len(), 1);
     assert_eq!(dones[0]["outcome"], "failed");
     assert_eq!(dones[0]["error"]["kind"], "toolsUnsupported");
     assert_eq!(dones[1]["outcome"], "failed");

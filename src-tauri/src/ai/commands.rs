@@ -68,6 +68,7 @@ pub struct StartAiChatPayload {
     pub question: String,
     #[serde(default)]
     pub open_thread_id: Option<String>,
+    pub thinking_override: Option<bool>,
 }
 
 fn index_context<R: Runtime>(services: &AppServices<'_, R>) -> Result<IndexContext<R>, String> {
@@ -275,16 +276,17 @@ pub async fn start_ai_chat<R: Runtime>(
     services: AppServices<'_, R>,
     CommandPayload(payload): CommandPayload<StartAiChatPayload>,
 ) -> Result<String, String> {
-    harness::start(
-        services.app().clone(),
-        services.ai()?.inner(),
-        SessionBeginRequest {
+    harness::start(harness::StartRunInput {
+        app: services.app().clone(),
+        service: services.ai()?.inner(),
+        thinking_override: payload.thinking_override,
+        request: SessionBeginRequest {
             account_id: &payload.account_id,
             session_id: &payload.session_id,
             question: &payload.question,
             open_thread_id: payload.open_thread_id.as_deref(),
         },
-    )
+    })
     .await
 }
 

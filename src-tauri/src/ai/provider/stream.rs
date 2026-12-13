@@ -69,6 +69,7 @@ pub struct RoundOutput {
     pub tool_calls: Vec<ToolCall>,
     pub reasoned: bool,
     pub finish_reason: Option<String>,
+    pub prompt_tokens: Option<usize>,
     pub cancelled: bool,
 }
 
@@ -232,6 +233,7 @@ struct RoundStreamProgress {
     text: String,
     reasoned: bool,
     finish_reason: Option<String>,
+    prompt_tokens: Option<usize>,
 }
 
 impl RoundStreamProgress {
@@ -244,6 +246,7 @@ impl RoundStreamProgress {
             text: String::new(),
             reasoned: false,
             finish_reason: None,
+            prompt_tokens: None,
         }
     }
 
@@ -255,6 +258,9 @@ impl RoundStreamProgress {
         if chunk.stream_ended_without_done_marker {
             tracing::debug!(target: "ai", "chat stream ended without a done marker");
             return Err(ProviderError::Response);
+        }
+        if let Some(count) = chunk.prompt_tokens() {
+            self.prompt_tokens = Some(count);
         }
         let Some(choice) = chunk.choices.into_iter().next() else {
             return Ok(());
@@ -339,6 +345,7 @@ impl RoundStreamProgress {
             tool_calls: Vec::new(),
             reasoned: self.reasoned,
             finish_reason: self.finish_reason,
+            prompt_tokens: None,
             cancelled: true,
         }
     }
@@ -372,6 +379,7 @@ impl RoundStreamProgress {
             tool_calls: tool_calls,
             reasoned: self.reasoned,
             finish_reason: self.finish_reason,
+            prompt_tokens: self.prompt_tokens,
             cancelled: false,
         })
     }
@@ -384,6 +392,15 @@ struct StreamChunk {
     choices: Vec<StreamChoice>,
     #[serde(default)]
     stream_ended_without_done_marker: bool,
+    #[serde(default)]
+    usage: Value,
+}
+
+impl StreamChunk {
+    fn prompt_tokens(&self) -> Option<usize> {
+        let count = self.usage.get("prompt_tokens")?.as_u64()?;
+        usize::try_from(count).ok().filter(|tokens| *tokens > 0)
+    }
 }
 
 #[derive(Deserialize)]

@@ -50,6 +50,8 @@ type AssistantFinishPayload = {
 };
 
 type AssistantState = AssistantData & {
+  setThinkingOverride: (enabled: boolean) => void;
+  setContextUsage: (event: Extract<AiChatEvent, { kind: 'contextUsage' }>) => void;
   setDraft: (draft: string) => void;
   setFollowBottom: (followBottom: boolean) => void;
   toggleDisclosure: (key: string, currentExpanded: boolean) => void;
@@ -96,7 +98,7 @@ function canAskQuestion(messages: AssistantMessage[], text: string): boolean {
 }
 
 function startChatRequest(set: StoreSet, get: StoreGet, question: string) {
-  const { accountId, sessionId, messages } = get();
+  const { accountId, sessionId, messages, thinkingOverride } = get();
   const text = question.trim();
   if (accountId === null || !canAskQuestion(messages, text)) return;
   const openThreadId = useSelectionStore.getState().activeThreadId;
@@ -106,6 +108,7 @@ function startChatRequest(set: StoreSet, get: StoreGet, question: string) {
     sessionId: sessionId,
     question: text,
     openThreadId: openThreadId,
+    thinkingOverride: thinkingOverride,
   })
     .then((requestId) => {
       if (get().sessionId !== sessionId) {
@@ -162,6 +165,8 @@ function buildEventActions(set: StoreSet) {
 
 export const useAssistantStore = create<AssistantState>((set, get) => ({
   ...createEmptyAssistantSession(null),
+  setThinkingOverride: (thinkingOverride) => set({ thinkingOverride }),
+  setContextUsage: (event) => set({ activeRequestId: event.requestId, contextUsage: event }),
   setDraft: (draft) => set({ draft }),
   setFollowBottom: (followBottom) => set({ followBottom }),
   toggleDisclosure: (key, currentExpanded) =>

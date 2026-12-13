@@ -77,6 +77,7 @@ pub struct StartRunInput<'a, R: Runtime> {
     pub app: AppHandle<R>,
     pub service: &'a AiService,
     pub request: SessionBeginRequest<'a>,
+    pub thinking_override: Option<bool>,
 }
 
 pub fn validate_question(question: &str) -> Result<String, String> {
@@ -92,20 +93,8 @@ pub fn validate_question(question: &str) -> Result<String, String> {
     Ok(trimmed.to_owned())
 }
 
-pub async fn start<R: Runtime>(
-    app: AppHandle<R>,
-    service: &AiService,
-    request: SessionBeginRequest<'_>,
-) -> Result<String, String> {
-    start_with(
-        StartRunInput {
-            app: app,
-            service: service,
-            request: request,
-        },
-        HarnessConfig::default(),
-    )
-    .await
+pub async fn start<R: Runtime>(input: StartRunInput<'_, R>) -> Result<String, String> {
+    start_with(input, HarnessConfig::default()).await
 }
 
 pub async fn start_with<R: Runtime>(
@@ -119,7 +108,10 @@ pub async fn start_with<R: Runtime>(
     let chat_model = account_config
         .chat_model
         .ok_or_else(|| "Select a chat model first".to_owned())?;
-    let thinking = match account_config.thinking_enabled {
+    let thinking_enabled = input
+        .thinking_override
+        .unwrap_or(account_config.thinking_enabled);
+    let thinking = match thinking_enabled {
         true => ThinkingMode::On,
         false => ThinkingMode::Off,
     };
@@ -559,6 +551,7 @@ impl<R: Runtime> HarnessRunner<R> {
             true => Some(self.tool_definitions.as_slice()),
             false => None,
         };
+        let estimated_input_tokens = budget::estimate_request_tokens(&messages, tools);
         let partial_text = Arc::new(Mutex::new(String::new()));
         let mut tracker = self.new_delta_tracker(round, Arc::clone(&partial_text));
         let max_tokens = i64::try_from(self.budgets.reply_reserve).unwrap_or(i64::MAX);
@@ -589,6 +582,11 @@ impl<R: Runtime> HarnessRunner<R> {
             }
             Ok(output) => {
                 finished_tracker.finish_round();
+                self.emitter.emit(ChatEventPayload::ContextUsage {
+                    input_tokens: output.prompt_tokens.unwrap_or(estimated_input_tokens),
+                    context_window_tokens: self.budgets.context_window,
+                    estimated: output.prompt_tokens.is_none(),
+                });
                 StreamAttempt::Completed(output)
             }
             Err(error) => StreamAttempt::Failed(error),

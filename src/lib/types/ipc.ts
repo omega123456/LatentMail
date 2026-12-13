@@ -91,6 +91,7 @@ export interface IpcCommandMap {
       sessionId: string;
       question: string;
       openThreadId: string | null;
+      thinkingOverride?: boolean;
     };
     result: string;
   };

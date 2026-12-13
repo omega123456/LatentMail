@@ -207,6 +207,18 @@ function billRoundEvents(identity: AiChatEventIdentity): AiChatEvent[] {
 }
 
 const INVOICE_REFERENCES = [1, 2];
+const INVOICE_INPUT_TOKENS = 6144;
+const BILL_INPUT_TOKENS = 13200;
+
+function contextUsage(identity: AiChatEventIdentity, inputTokens: number): AiChatEvent {
+  return {
+    ...identity,
+    kind: 'contextUsage',
+    inputTokens: inputTokens,
+    contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
+    estimated: true,
+  };
+}
 
 export function playwrightAiChatStream(identity: AiChatEventIdentity): AiChatEvent[] {
   return [
@@ -246,6 +258,7 @@ export function playwrightAiChatStream(identity: AiChatEventIdentity): AiChatEve
       round: FINAL_ROUND,
       text: playwrightAiChatAnswer,
     },
+    contextUsage(identity, INVOICE_INPUT_TOKENS),
     { ...identity, kind: 'sources', sources: playwrightAiChatSources },
     { ...identity, kind: 'done', outcome: 'complete', finalRound: FINAL_ROUND, error: null },
   ];
@@ -295,6 +308,7 @@ export function playwrightAiChatAgentStepsStream(identity: AiChatEventIdentity):
       round: FINAL_ROUND,
       text: playwrightAiChatAgentStepsAnswer,
     },
+    contextUsage(identity, BILL_INPUT_TOKENS),
     { ...identity, kind: 'sources', sources: playwrightAiChatAgentStepsSources },
     { ...identity, kind: 'done', outcome: 'complete', finalRound: FINAL_ROUND, error: null },
   ];

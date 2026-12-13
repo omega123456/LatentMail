@@ -166,6 +166,11 @@ pub enum ChatEventPayload {
         summary: Option<String>,
         folds_earlier_summary: bool,
     },
+    ContextUsage {
+        input_tokens: usize,
+        context_window_tokens: usize,
+        estimated: bool,
+    },
     Sources {
         sources: Vec<ChatSource>,
     },

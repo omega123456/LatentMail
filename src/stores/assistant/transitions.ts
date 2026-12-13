@@ -1,5 +1,11 @@
 import { getTime } from 'date-fns';
-import type { AiChatErrorKind, AiChatEvent, AiChatOutcome, AiChatSource } from '@/lib/types/ipc';
+import type {
+  AiChatContextUsage,
+  AiChatErrorKind,
+  AiChatEvent,
+  AiChatOutcome,
+  AiChatSource,
+} from '@/lib/types/ipc';
 import type { AssistantMessage, AssistantRole } from '../assistant';
 import {
   applyCompactionFinished,
@@ -18,6 +24,8 @@ import {
 
 export type AssistantData = {
   sessionId: string;
+  thinkingOverride: boolean | undefined;
+  contextUsage: AiChatContextUsage | null;
   accountId: string | null;
   messages: AssistantMessage[];
   activeRequestId: string | null;
@@ -40,6 +48,8 @@ function nextId(prefix: string): string {
 export function createEmptyAssistantSession(accountId: string | null): AssistantData {
   return {
     sessionId: nextId('assistant-session'),
+    thinkingOverride: undefined,
+    contextUsage: null,
     accountId: accountId,
     messages: [],
     activeRequestId: null,

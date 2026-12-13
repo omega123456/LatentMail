@@ -339,6 +339,7 @@ async fn start_ai_chat_rejects_unready_account_and_cancel_uses_session_registry(
             session_id: "session-1".into(),
             question: "What was my last bill?".into(),
             open_thread_id: Some("thread-42".into()),
+            thinking_override: None,
         }),
     )
     .await

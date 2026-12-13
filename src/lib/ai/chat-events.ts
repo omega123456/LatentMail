@@ -14,6 +14,7 @@ type ChatEventHandlers = {
 
 const CHAT_EVENT_HANDLERS: ChatEventHandlers = {
   started: (state, event) => state.adoptRequest(event.requestId),
+  contextUsage: (state, event) => state.setContextUsage(event),
   thinkingDelta: (state, event) => {
     state.adoptRequest(event.requestId);
     state.thinkingDelta(event);

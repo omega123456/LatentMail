@@ -49,7 +49,9 @@ function syncStatusOverride(syncStatus: PlaywrightSyncStatus | undefined) {
 
 function buildBrowserIpcConfig(options: PlaywrightIpcOptions): BrowserIpcConfig {
   return {
-    fixtures: playwrightIpcFixtures,
+    fixtures: Object.fromEntries(
+      Object.entries(playwrightIpcFixtures).map(([command, result]) => [command, result ?? null]),
+    ),
     overrides: { ...options.overrides, ...syncStatusOverride(options.syncStatus) },
     rejectedCommands: options.rejectedCommands ?? [],
     pendingCommands: options.pendingCommands ?? [],

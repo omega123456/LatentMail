@@ -218,9 +218,14 @@ impl Mailbox {
             question: question,
             open_thread_id: Some(THREAD),
         };
-        let id = harness::start(self.app.handle().clone(), &self.service, request)
-            .await
-            .unwrap();
+        let id = harness::start(harness::StartRunInput {
+            app: self.app.handle().clone(),
+            service: &self.service,
+            request: request,
+            thinking_override: None,
+        })
+        .await
+        .unwrap();
         let events = wait_for_done(&self.events, 1).await;
         for event in &events {
             assert_eq!(event["requestId"], id);
@@ -251,8 +256,10 @@ struct TerminalEvents<'a> {
 
 fn assert_answer(terminal: TerminalEvents<'_>, answer: &str, sources: Vec<Value>) {
     let TerminalEvents { events, round } = terminal;
-    let [text, cards, done]: &[Value; 3] =
-        events.try_into().expect("Expected text, sources and done");
+    let [text, reading, cards, done]: &[Value; 4] = events
+        .try_into()
+        .expect("Expected text, context usage, sources and done");
+    assert_eq!(reading["kind"], "contextUsage");
     assert_eq!(text["kind"], "textDelta");
     assert_eq!(text["round"], round);
     assert_eq!(text["text"], answer);
@@ -269,6 +276,10 @@ fn assert_calls<'a>(events: &'a [Value], tools: &[&str]) -> TerminalEvents<'a> {
     let mut remaining = &events[1..];
     let mut ids = HashSet::new();
     for (round, tool) in tools.iter().enumerate() {
+        if round > 0 {
+            assert_eq!(remaining[0]["kind"], "contextUsage");
+            remaining = &remaining[1..];
+        }
         let (pair, rest) = remaining
             .split_first_chunk::<2>()
             .expect("Missing tool events");
@@ -351,7 +362,11 @@ async fn compare_bills(call: fn(&str, &str, Value) -> ResponseTemplate) {
         vec![source(1, november()), source(2, october())],
     );
     gmail.verify().await;
-    assert_eq!(events[6]["references"], json!([1, 2]));
+    let search_result = events
+        .iter()
+        .find(|event| event["kind"] == "toolCallFinished" && event["round"] == 2)
+        .expect("Missing search result");
+    assert_eq!(search_result["references"], json!([1, 2]));
     let requests = mailbox.requests.lock().unwrap();
     assert_eq!(requests.len(), tools.len());
     assert_result(&requests[1], "lookup_contacts", "billing@northgrid.co.uk");

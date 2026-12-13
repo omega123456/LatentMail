@@ -86,9 +86,16 @@ export interface AiChatEventIdentity {
   accountId: string;
 }
 
+export interface AiChatContextUsage {
+  inputTokens: number;
+  contextWindowTokens: number;
+  estimated: boolean;
+}
+
 export type AiChatEvent = AiChatEventIdentity &
   (
     | { kind: 'started' }
+    | ({ kind: 'contextUsage' } & AiChatContextUsage)
     | { kind: 'thinkingDelta'; partId: string; round: number; text: string }
     | {
         kind: 'thinkingFinished';

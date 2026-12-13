@@ -362,12 +362,14 @@ fn command_payloads_deserialize_exact_camel_case_contract() {
         "sessionId": "sess-1",
         "question": "Summarise this thread",
         "openThreadId": "thread-7",
+        "thinkingOverride": false,
     }))
     .unwrap();
     assert_eq!(with_thread.account_id, "acc-1");
     assert_eq!(with_thread.session_id, "sess-1");
     assert_eq!(with_thread.question, "Summarise this thread");
     assert_eq!(with_thread.open_thread_id.as_deref(), Some("thread-7"));
+    assert_eq!(with_thread.thinking_override, Some(false));
 
     let without_thread: StartAiChatPayload = serde_json::from_value(json!({
         "accountId": "acc-1",
@@ -376,6 +378,7 @@ fn command_payloads_deserialize_exact_camel_case_contract() {
     }))
     .unwrap();
     assert!(without_thread.open_thread_id.is_none());
+    assert_eq!(without_thread.thinking_override, None);
 
     let thinking: SetAiThinkingPayload = serde_json::from_value(json!({
         "accountId": "acc-1",
