@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { QuoteDisclosure } from '@/components/compose/QuoteDisclosure';
+import { SETTLED_BODY_HEIGHT, waitForBodyFramesToSettle } from '@/tests/body-frame';
 
 describe('QuoteDisclosure', () => {
   it('is collapsed by default, showing the trigger but not the quoted content', () => {
@@ -34,7 +35,8 @@ describe('QuoteDisclosure', () => {
     expect(screen.getByText('On 14 Mar 2024 at 10:42, Elena Rodriguez wrote:')).toBeInTheDocument();
     const frame = region.querySelector('iframe');
     expect(frame).not.toHaveAttribute('sandbox');
-    await waitFor(() => expect(frame).toHaveAttribute('height', '0'));
+    await waitForBodyFramesToSettle();
+    expect(frame).toHaveAttribute('height', String(SETTLED_BODY_HEIGHT));
   });
 
   it('toggles via the trigger', async () => {

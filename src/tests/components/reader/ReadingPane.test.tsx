@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { waitForBodyFramesToSettle } from '@/tests/body-frame';
+import { SETTLED_BODY_HEIGHT, waitForBodyFramesToSettle } from '@/tests/body-frame';
 import { ReadingPane, readerFixtures } from '@/components/reader/ReadingPane';
 import { ipc } from '@/tests/ipc-mock';
 import { renderWithQueryClient } from '@/tests/render-with-query-client';
@@ -77,7 +77,8 @@ it('sanitizes HTML before it reaches the script-free iframe', async () => {
   expect(frame).not.toHaveAttribute('sandbox');
   expect(frame.getAttribute('srcdoc')).not.toContain('script');
   expect(frame.getAttribute('srcdoc')).not.toContain('onerror');
-  await waitFor(() => expect(frame).toHaveAttribute('height', '0'));
+  await waitForBodyFramesToSettle();
+  expect(frame).toHaveAttribute('height', String(SETTLED_BODY_HEIGHT));
 });
 
 it('preserves plain text and renders an empty body state', () => {
